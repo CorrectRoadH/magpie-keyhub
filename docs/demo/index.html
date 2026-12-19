@@ -4,91 +4,61 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Magpie KeyHub</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23111827'/%3E%3Ccircle cx='48' cy='58' r='18' fill='none' stroke='%2338bdf8' stroke-width='10'/%3E%3Cpath d='M63 58h33v10h-8v10h-10v-10h-15z' fill='%2338bdf8'/%3E%3Ccircle cx='48' cy='58' r='5' fill='%23f59e0b'/%3E%3Crect x='28' y='86' width='72' height='10' rx='5' fill='%23334155'/%3E%3Crect x='28' y='86' width='46' height='10' rx='5' fill='%2322c55e'/%3E%3C/svg%3E">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23232327'/%3E%3Ccircle cx='48' cy='58' r='18' fill='none' stroke='%23a5b4fc' stroke-width='10'/%3E%3Cpath d='M63 58h33v10h-8v10h-10v-10h-15z' fill='%23a5b4fc'/%3E%3Ccircle cx='48' cy='58' r='5' fill='%236fd99b'/%3E%3C/svg%3E">
   <link rel="stylesheet" href="app.css">
 </head>
 <body>
-  <div class="shell">
-    <aside class="sidebar">
-      <div class="brand">
-        <div class="brand-logo" aria-hidden="true">
-          <svg viewBox="0 0 128 128" width="26" height="26">
-            <rect x="8" y="8" width="112" height="112" rx="26" fill="#0f172a"/>
-            <circle cx="48" cy="58" r="18" fill="none" stroke="#38bdf8" stroke-width="10"/>
-            <path d="M63 58h33v10h-8v10h-10v-10h-15z" fill="#38bdf8"/>
-            <circle cx="48" cy="58" r="5" fill="#f59e0b"/>
-            <rect x="28" y="86" width="72" height="10" rx="5" fill="#334155"/>
-            <rect x="28" y="86" width="46" height="10" rx="5" fill="#22c55e"/>
-          </svg>
-        </div>
-        <div>
-          <div class="brand-name">Magpie KeyHub</div>
-          <div class="brand-sub" data-i18n="brandSub">Project &amp; Key Control Plane</div>
-        </div>
-      </div>
-
-      <nav class="nav" id="nav">
-        <button class="nav-item active" data-tab="overview">
-          <span class="nav-ico">◈</span>
-          <span data-i18n="navOverview">Overview</span>
-        </button>
-        <button class="nav-item" data-tab="projects">
-          <span class="nav-ico">◫</span>
-          <span data-i18n="navProjects">Projects</span>
-          <span class="nav-badge" id="badge-projects">0</span>
-        </button>
-        <button class="nav-item" data-tab="keys">
-          <span class="nav-ico">⚿</span>
-          <span data-i18n="navKeys">API Keys</span>
-          <span class="nav-badge" id="badge-keys">0</span>
-        </button>
-        <button class="nav-item" data-tab="requests">
-          <span class="nav-ico">▤</span>
-          <span data-i18n="navRequests">Requests</span>
-        </button>
-        <button class="nav-item" data-tab="groups">
-          <span class="nav-ico">⛁</span>
-          <span data-i18n="navGroups">Pools &amp; Routes</span>
-        </button>
-        <button class="nav-item" data-tab="settings">
-          <span class="nav-ico">⚙</span>
-          <span data-i18n="navSettings">Settings</span>
-        </button>
-      </nav>
-
-      <div class="sidebar-foot">
-        <div class="conn-pill" id="conn-pill">
-          <span class="dot"></span>
-          <span id="conn-label">Connecting…</span>
-        </div>
-        <div class="foot-actions">
-          <button class="ghost-btn sm" id="btn-lang" title="Switch language">中文</button>
-          <button class="ghost-btn sm" id="btn-theme" title="Toggle theme">☀</button>
-        </div>
-      </div>
-    </aside>
-
-    <div class="main">
-      <header class="topbar">
-        <div class="topbar-left">
-          <h1 id="page-title">Overview</h1>
+  <div class="page">
+    <header class="page-head">
+      <div class="head-row">
+        <div class="head-left">
+          <nav class="seg-nav" id="nav" role="tablist">
+            <button class="nav-item active" data-tab="overview" role="tab">
+              <span data-i18n="navOverview">总览</span>
+            </button>
+            <button class="nav-item" data-tab="projects" role="tab">
+              <span data-i18n="navProjects">项目组</span>
+              <span class="nav-badge" id="badge-projects">0</span>
+            </button>
+            <button class="nav-item" data-tab="keys" role="tab">
+              <span data-i18n="navKeys">API Keys</span>
+              <span class="nav-badge" id="badge-keys">0</span>
+            </button>
+            <button class="nav-item" data-tab="requests" role="tab">
+              <span data-i18n="navRequests">请求明细</span>
+            </button>
+            <button class="nav-item" data-tab="groups" role="tab">
+              <span data-i18n="navGroups">账号与路由</span>
+            </button>
+            <button class="nav-item" data-tab="settings" role="tab">
+              <span data-i18n="navSettings">设置</span>
+            </button>
+          </nav>
           <span class="mode-tag" id="mode-tag" hidden>DEMO</span>
         </div>
-        <div class="topbar-right">
+
+        <div class="head-right">
+          <div class="conn-pill" id="conn-pill" title="Magpie connection status">
+            <span class="dot"></span>
+            <span id="conn-label">Connecting…</span>
+          </div>
           <select id="days-select" class="select sm" aria-label="Time range">
             <option value="1">24h</option>
             <option value="7" selected>7d</option>
             <option value="30">30d</option>
             <option value="0">All</option>
           </select>
-          <button class="btn ghost sm" id="btn-refresh" data-i18n="refresh">Refresh</button>
-          <button class="btn primary sm" id="btn-quick-create" data-i18n="newKey">+ New Key</button>
+          <button class="btn sm" id="btn-refresh" data-i18n="refresh">刷新</button>
+          <button class="btn primary sm" id="btn-quick-create" data-i18n="newKey">+ 新建 Key</button>
+          <button class="icon-btn" id="btn-lang" title="Switch language">EN</button>
+          <button class="icon-btn" id="btn-theme" title="Toggle theme">☀</button>
         </div>
-      </header>
+      </div>
+      <h1 id="page-title" class="sr-only">Overview</h1>
+    </header>
 
-      <div id="banner" class="banner" hidden></div>
-      <main class="content" id="content"></main>
-    </div>
+    <div id="banner" class="banner" hidden></div>
+    <main class="content" id="content"></main>
   </div>
 
   <div class="modal-backdrop" id="modal-backdrop" hidden>
