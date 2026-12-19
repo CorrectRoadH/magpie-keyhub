@@ -158,6 +158,7 @@
     data: null,
     usage: null,
     usageLoading: false,
+    expandedProjects: new Set(),
     keyFilterType: "all",
     keyFilterProject: "",
     keySearch: "",
@@ -549,13 +550,14 @@
     `;
   }
 
-  // ---- TAB: PROJECTS (KEY GROUPS) ----
+  // ---- TAB: PROJECTS (Magpie-native expandable .list / .row) ----
   function renderProjects(root) {
-    const { projects } = state.data;
+    const { projects, keys } = state.data;
     const usage = state.usage || state.data.usage;
     const spendByProj = new Map((usage?.byProject || []).map((p) => [p.id, p]));
+    const keyById = new Map(keys.map((k) => [k.id, k]));
 
-    const cards = projects.length
+    const rowsHtml = projects.length
       ? projects
           .map((p) => {
             const u = spendByProj.get(p.id);
@@ -564,74 +566,145 @@
             const pol = p.policy || {};
             const budgetStr = pol.limit
               ? `${pol.limit.cost ? `$${pol.limit.cost}` : `${fmtNum(pol.limit.tokens)} tok`}/${pol.limit.period}`
-              : "No default cap";
-            const issuerBlock = p.issuerKey
-              ? `<span class="chip purple">Issuer: ${esc(p.issuerKey.name)} (${p.issuerKey.childCount} child${p.stats.hasIssuerSecret ? " · secret saved" : ""})</span>`
-              : `<span class="chip">No Issuer parent</span>`;
-            return `<article class="project-card" style="--proj-color:${esc(p.color)}">
-              <div class="proj-head">
-                <div>
-                  <div class="proj-title">
-                    <span class="proj-dot" style="background:${esc(p.color)}"></span>
-                    <span>${esc(p.name)}</span>
-                    ${p.keyPrefix ? `<span class="chip blue">${esc(p.keyPrefix)}*</span>` : ""}
+              : "";
+            const isOpen = state.expandedProjects.has(p.id);
+            const members = keys.filter((k) => k.projectId === p.id);
+
+            const memberRows = members.length
+              ? members
+                  .map((k) => {
+                    const roleChip = k.issues
+                      ? `<span class="chip purple">Issuer</span>`
+                      : k.issuer
+                        ? `<span class="chip blue">Child · ${esc(fmtRemaining(k.expires))}</span>`
+                        : k.admin
+                          ? `<span class="chip amber">Admin</span>`
+                          : k.readOnly
+                            ? `<span class="chip">Read-only</span>`
+                            : "";
+                    const statusChip = k.off ? `<span class="chip red">Off</span>` : `<span class="chip green">On</span>`;
+                    const mCost = k.spend?.month?.cost || 0;
+                    const capHtml = k.limit?.cost
+                      ? `<span class="mono" style="font-size:11.5px">$${Number(k.used?.cost ?? k.limit.usedCost ?? 0).toFixed(2)} / $${k.limit.cost} <span class="dim">/${esc(k.limit.period)}</span></span>`
+                      : mCost > 0
+                        ? `<span class="mono" style="font-size:11.5px">${fmtUsd(mCost)} <span class="dim">/mo</span></span>`
+                        : `<span class="dim" style="font-size:11.5px">No cap</span>`;
+                    return `<div class="sub-row">
+                      <div class="who">
+                        <div class="name-line">
+                          <span class="name">${esc(k.name)}</span>
+                          ${roleChip}
+                          ${statusChip}
+                        </div>
+                        <div class="sub">${esc(k.masked || k.id)}${(k.models || []).length ? ` · ${esc(k.models.join(", "))}` : ""}</div>
+                      </div>
+                      <div style="min-width:110px;text-align:right">${capHtml}</div>
+                      <div class="actions">
+                        <button class="btn xs" data-kact="connect" data-id="${esc(k.id)}">${esc(t("connectSnippet"))}</button>
+                        ${k.issues ? `<button class="btn purple xs" data-act="issue-child" data-id="${esc(k.id)}">${esc(t("issueChild"))}</button>` : ""}
+                        ${!k.issuer && !k.admin ? `<button class="btn xs" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>` : ""}
+                        ${!k.issuer && !k.admin ? `<button class="btn xs" data-kact="toggle" data-id="${esc(k.id)}">${esc(k.off ? t("enable") : t("disable"))}</button>` : ""}
+                      </div>
+                    </div>`;
+                  })
+                  .join("")
+              : `<div class="sub-row"><span class="dim">${esc(t("noData"))}</span></div>`;
+
+            const bodyHtml = isOpen
+              ? `<div class="group-body">
+                  <div class="group-bar">
+                    <div class="group-bar-left">
+                      <span>Policy:</span>
+                      ${(pol.accounts || []).map((a) => `<span class="chip green">${esc(a)}</span>`).join("")}
+                      ${(pol.models || []).map((m) => `<span class="chip">${esc(m)}</span>`).join("")}
+                      ${budgetStr ? `<span class="chip amber">${esc(budgetStr)}</span>` : ""}
+                      ${p.issuerKey ? `<span class="chip purple">Issuer: ${esc(p.issuerKey.name)} (${p.issuerKey.childCount} child)</span>` : ""}
+                      ${!(pol.accounts?.length || pol.models?.length || budgetStr || p.issuerKey) ? `<span class="dim">Default (no restrictions)</span>` : ""}
+                    </div>
+                    <div class="group-bar-right">
+                      <button class="btn xs" data-act="proj-sync" data-id="${esc(p.id)}">${esc(t("syncPolicy"))}</button>
+                      <button class="btn xs" data-act="proj-pause" data-id="${esc(p.id)}">${esc(t("pauseAll"))}</button>
+                      <button class="btn xs" data-act="proj-enable" data-id="${esc(p.id)}">${esc(t("enableAll"))}</button>
+                      <button class="btn danger xs" data-act="proj-del" data-id="${esc(p.id)}">${esc(t("delete"))}</button>
+                    </div>
                   </div>
-                  <div class="proj-desc">${esc(p.description || p.slug)}</div>
-                </div>
-                <button class="icon-btn" data-act="edit-proj" data-id="${esc(p.id)}" title="${esc(t("edit"))}">✎</button>
-              </div>
+                  ${memberRows}
+                </div>`
+              : "";
 
-              <div class="proj-stats">
-                <div class="proj-stat">
-                  <div class="lbl">Keys</div>
-                  <div class="val">${p.stats.activeKeys}/${p.stats.totalKeys}</div>
+            return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-proj="${esc(p.id)}">
+              <span class="chev">▸</span>
+              <span class="proj-dot" style="background:${esc(p.color)}"></span>
+              <div class="who">
+                <div class="name-line">
+                  <span class="name">${esc(p.name)}</span>
+                  ${p.keyPrefix ? `<span class="chip blue">${esc(p.keyPrefix)}*</span>` : ""}
+                  ${p.issuerKey ? `<span class="chip purple">Issuer</span>` : ""}
+                  ${budgetStr ? `<span class="chip amber">${esc(budgetStr)}</span>` : ""}
                 </div>
-                <div class="proj-stat">
-                  <div class="lbl">Spend (${state.days === 1 ? "Today" : state.days === 0 ? "Total" : "Month"})</div>
-                  <div class="val">${fmtUsd(projCost)}</div>
-                </div>
-                <div class="proj-stat">
-                  <div class="lbl">Cache Hit</div>
-                  <div class="val" style="color:var(--green)">${u ? fmtPct(u.cacheHitRate) : "-"}</div>
-                </div>
+                <div class="sub">${esc(p.description || p.slug)}</div>
               </div>
-
-              <div class="proj-meta">
-                ${(pol.accounts || []).map((a) => `<span class="chip green">${esc(a)}</span>`).join("")}
-                ${(pol.models || []).slice(0, 4).map((m) => `<span class="chip">${esc(m)}</span>`).join("")}
-                ${(pol.models || []).length > 4 ? `<span class="chip">+${pol.models.length - 4}</span>` : ""}
-                <span class="chip amber">${esc(budgetStr)}</span>
-                ${issuerBlock}
+              <div class="metrics">
+                <div class="metric-item"><div class="m-lbl">Keys</div><div class="m-val">${p.stats.activeKeys}/${p.stats.totalKeys}</div></div>
+                <div class="metric-item"><div class="m-lbl">${state.days === 1 ? "Today" : state.days === 0 ? "Total" : "Month"}</div><div class="m-val">${fmtUsd(projCost)}</div></div>
               </div>
-
-              <div class="proj-actions">
+              <div class="actions" data-stop-prop="1">
                 <button class="btn primary xs" data-act="proj-add-key" data-id="${esc(p.id)}">${esc(t("createKey"))}</button>
                 ${
                   p.issuerKey
                     ? `<button class="btn purple xs" data-act="issue-child" data-id="${esc(p.issuerKey.id)}">${esc(t("issueChild"))}</button>`
                     : `<button class="btn purple xs" data-act="proj-create-issuer" data-id="${esc(p.id)}">${esc(t("createIssuer"))}</button>`
                 }
-                <button class="btn xs" data-act="proj-sync" data-id="${esc(p.id)}">${esc(t("syncPolicy"))}</button>
-                <button class="btn xs" data-act="proj-pause" data-id="${esc(p.id)}">${esc(t("pauseAll"))}</button>
-                <button class="btn xs" data-act="proj-enable" data-id="${esc(p.id)}">${esc(t("enableAll"))}</button>
-                <button class="btn danger xs" data-act="proj-del" data-id="${esc(p.id)}" style="margin-left:auto">${esc(t("delete"))}</button>
+                <button class="btn xs" data-act="edit-proj" data-id="${esc(p.id)}">${esc(t("edit"))}</button>
               </div>
-            </article>`;
+            </div>${bodyHtml}`;
           })
           .join("")
-      : `<div class="panel"><div class="empty">${esc(t("noData"))}</div></div>`;
+      : `<div class="empty">${esc(t("noData"))}</div>`;
 
     root.innerHTML = `
       <div class="toolbar">
         <div class="panel-sub">${esc(t("projectsSub"))}</div>
         <button class="btn primary sm" id="btn-new-project">${esc(t("newProject"))}</button>
       </div>
-      <div class="project-grid">${cards}</div>
+      <div class="list">${rowsHtml}</div>
     `;
 
     document.getElementById("btn-new-project").onclick = () => openProjectModal(null);
+
+    root.querySelectorAll("[data-toggle-proj]").forEach((row) => {
+      row.onclick = (e) => {
+        if (e.target.closest("[data-stop-prop]")) return;
+        const pid = row.dataset.toggleProj;
+        if (state.expandedProjects.has(pid)) state.expandedProjects.delete(pid);
+        else state.expandedProjects.add(pid);
+        renderProjects(root);
+      };
+    });
+
+    root.querySelectorAll("[data-kact]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const k = keyById.get(btn.dataset.id);
+        if (!k) return;
+        const act = btn.dataset.kact;
+        if (act === "connect") return openConnectModal(k);
+        if (act === "edit") return openEditKeyModal(k);
+        if (act === "toggle") {
+          try {
+            await api("PUT", `/keys/${encodeURIComponent(k.id)}`, { enabled: Boolean(k.off) });
+            toast(k.off ? "Key enabled" : "Key disabled");
+            await loadAll();
+          } catch (err) {
+            toast(err.message, "err");
+          }
+        }
+      };
+    });
+
     root.querySelectorAll("[data-act]").forEach((btn) => {
-      btn.onclick = async () => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
         const id = btn.dataset.id;
         const act = btn.dataset.act;
         const proj = projects.find((x) => x.id === id);
@@ -643,8 +716,8 @@
             const res = await api("POST", `/projects/${encodeURIComponent(id)}/create-issuer`, {});
             await loadAll();
             showSecretModal(res.key.name, res.secret, { isIssuer: true });
-          } catch (e) {
-            toast(e.message, "err");
+          } catch (err) {
+            toast(err.message, "err");
           }
           return;
         }
@@ -653,8 +726,8 @@
             const res = await api("POST", `/projects/${encodeURIComponent(id)}/sync`, { includeLimit: false });
             toast(`Synced ${res.updated.length}/${res.total} keys`);
             await loadAll();
-          } catch (e) {
-            toast(e.message, "err");
+          } catch (err) {
+            toast(err.message, "err");
           }
           return;
         }
@@ -664,8 +737,8 @@
             const res = await api("POST", `/projects/${encodeURIComponent(id)}/toggle`, { enabled });
             toast(`${enabled ? "Enabled" : "Paused"} ${res.updated.length} keys`);
             await loadAll();
-          } catch (e) {
-            toast(e.message, "err");
+          } catch (err) {
+            toast(err.message, "err");
           }
           return;
         }
@@ -675,8 +748,8 @@
             await api("DELETE", `/projects/${encodeURIComponent(id)}`);
             toast("Project deleted");
             await loadAll();
-          } catch (e) {
-            toast(e.message, "err");
+          } catch (err) {
+            toast(err.message, "err");
           }
         }
       };
