@@ -550,3 +550,48 @@ test("Server end-to-end: auto-discovery, CORS/CSP, Tree CRUD, zero-copy streamin
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("Zero-auth local mode: works with NO Magpie Admin Key (reads local caller-keys.json & public /v1/models)", async () => {
+  const dir = mkTmp();
+  const fake = createFakeMagpie();
+  const magpieUrl = await fake.listen();
+
+  // Only a normal gateway key in caller-keys.json — NO admin key!
+  fs.writeFileSync(
+    path.join(dir, "caller-keys.json"),
+    JSON.stringify([{ id: "k_existing", name: "existing-prod", secret: "sk-magpie-existing-prod" }]),
+  );
+
+  let svc = null;
+  try {
+    svc = await startServer({
+      port: 0,
+      configDir: dir,
+      gateway: magpieUrl,
+      token: "test-zero-auth",
+      returnServer: true,
+    });
+    const res = await fetch(`${svc.url}api/state`, { headers: { "X-KeyHub-Token": "test-zero-auth" } });
+    assert.equal(res.status, 200);
+    const st = await res.json();
+    assert.equal(st.connected, true);
+    assert.equal(st.settings.hasAdminKey, false);
+    assert.equal(st.magpieKeys.length, 1);
+    assert.equal(st.magpieKeys[0].id, "k_existing");
+    assert.ok(st.models.includes("codex/gpt-6.3-astra"));
+
+    // Create a virtual key bound directly to k_existing without any Admin API call
+    const kRes = await fetch(`${svc.url}api/keys`, {
+      method: "POST",
+      headers: { "X-KeyHub-Token": "test-zero-auth", "Content-Type": "application/json" },
+      body: JSON.stringify({ name: "zero-auth-vk", upstreamMagpieKeyId: "k_existing" }),
+    });
+    assert.equal(kRes.status, 201);
+    const created = await kRes.json();
+    assert.ok(created.secret.startsWith("kh_"));
+  } finally {
+    if (svc) await svc.close();
+    await fake.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

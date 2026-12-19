@@ -591,6 +591,7 @@
     const d = state.data || {};
     const s = d.settings || {};
     const zh = state.lang === "zh";
+    const needConnHelp = !d.connected && !d.mock && !state.staticDemo;
     const cliQuick = `# Create a group & issue a virtual key into .env
 npx magpie-keyhub groups create Reader --slug reader --cost-week 100
 npx magpie-keyhub keys create reader-k3s --group reader --write-env ~/Code/reader/.env`;
@@ -599,30 +600,27 @@ npx magpie-keyhub keys create reader-k3s --group reader --write-env ~/Code/reade
       zh ? "设置" : "Settings",
       `<div class="form">
         <div class="settings-sec">
-          <div class="settings-sec-head">
-            <h4>${zh ? "代理与连接" : "Proxy & Connection"}</h4>
-            <span class="row-meta">${d.listenLan ? "LAN 0.0.0.0" : "Loopback 127.0.0.1"}</span>
-          </div>
-          <div class="form-row">
-            <div class="field">
-              <label>${zh ? "上游 Magpie 地址" : "Upstream Magpie URL"}</label>
-              <input class="input" id="set-gw" value="${esc(s.gatewayUrl || "")}" placeholder="http://127.0.0.1:3425">
-            </div>
-            <div class="field">
-              <label>${zh ? "KeyHub 代理访问地址（接入代码用）" : "Public Proxy URL (for Connect snippets)"}</label>
-              <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="http://127.0.0.1:3517">
-            </div>
-          </div>
           <div class="field">
-            <label>${zh ? "Magpie 管理 Key" : "Magpie Admin Key"} <span class="row-meta">${
-              s.adminKeySource === "magpie-caller-keys"
-                ? (zh ? `· 已自动复用 Magpie (${esc(s.adminKeyName || s.adminKeyMasked)})` : `· Auto-reused (${esc(s.adminKeyName || s.adminKeyMasked)})`)
-                : s.hasAdminKey
-                  ? `· ${esc(s.adminKeyMasked)}`
-                  : (zh ? "· 未设置" : "· Not set")
-            }</span></label>
-            <input class="input" id="set-key" type="password" placeholder="${zh ? "留空则自动复用 Magpie 的管理 Key" : "Leave blank to reuse Magpie's key"}">
+            <label>${zh ? "KeyHub 对外代理地址（用于复制接入代码）" : "Public Proxy URL (for Connect snippets)"}</label>
+            <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="http://127.0.0.1:3517">
+            <div class="hint">${zh ? "客户端将请求发到此地址的 /v1，KeyHub 校验虚拟 Key 后零拷贝转发到本机 Magpie。" : "Clients call /v1 on this URL with kh_... keys; KeyHub forwards to local Magpie."}</div>
           </div>
+        </div>
+
+        <div class="settings-sec">
+          <details class="cli-details" ${needConnHelp ? "open" : ""}>
+            <summary>${zh ? "高级：远程 Magpie 连接（本机插件无需填写）" : "Advanced: Remote Magpie Connection (not needed locally)"}</summary>
+            <div class="form" style="margin-top:8px">
+              <div class="field">
+                <label>${zh ? "上游 Magpie 地址" : "Upstream Magpie URL"}</label>
+                <input class="input" id="set-gw" value="${esc(s.gatewayUrl || "")}" placeholder="http://127.0.0.1:3425">
+              </div>
+              <div class="field">
+                <label>${zh ? "Magpie 管理 Key（仅远程或自动新建上游 Key 时需要）" : "Magpie Admin Key (only for remote or auto-creating Magpie keys)"}</label>
+                <input class="input" id="set-key" type="password" placeholder="${zh ? "留空则免密走本机直连" : "Leave blank for local zero-config"}">
+              </div>
+            </div>
+          </details>
         </div>
 
         <div class="settings-sec">
@@ -636,7 +634,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --write-env ~/Code/reade
       [
         { label: t("close"), onClick: closeModal },
         {
-          label: t("saveSettings"),
+          label: t("save"),
           cls: "primary",
           onClick: async () => {
             try {

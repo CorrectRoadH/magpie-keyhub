@@ -11,6 +11,7 @@ import {
   SettingsStore,
   discoverMagpieAdminKey,
   discoverMagpieKeySecret,
+  listLocalMagpieKeys,
   maskSecret,
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
@@ -235,17 +236,42 @@ export async function startServer(opts = {}) {
     let connected = mockMode;
     let connectError = "";
 
-    try {
-      const [kRes, mRes] = await Promise.allSettled([client.listKeys(), client.listModels()]);
-      if (kRes.status === "fulfilled") {
-        magpieKeys = (kRes.value?.keys || []).filter((k) => !k.readOnly && !k.browser && !k.admin);
+    // 1. Zero-auth local path: read local Magpie caller-keys.json & public loopback /v1/models
+    if (!mockMode) {
+      const localKeys = listLocalMagpieKeys(configDir);
+      if (localKeys.length > 0) {
+        magpieKeys = localKeys;
         connected = true;
-      } else {
-        throw kRes.reason;
       }
-      if (mRes.status === "fulfilled") models = extractModelNames(mRes.value);
-    } catch (err) {
-      connectError = err.message || "Unable to connect to Magpie Management API";
+      try {
+        const pubModels = await client.listPublicModels();
+        models = extractModelNames(pubModels);
+        connected = true;
+      } catch {
+        // will try Admin API fallback below
+      }
+    }
+
+    // 2. Admin API enrichment / remote fallback (only if admin key exists or mock mode)
+    if (mockMode || auth.secret || !connected) {
+      try {
+        const [kRes, mRes] = await Promise.allSettled([client.listKeys(), client.listModels()]);
+        if (kRes.status === "fulfilled") {
+          magpieKeys = (kRes.value?.keys || []).filter((k) => !k.readOnly && !k.browser && !k.admin);
+          connected = true;
+          connectError = "";
+        } else if (!connected) {
+          throw kRes.reason;
+        }
+        if (mRes.status === "fulfilled") {
+          const adminModels = extractModelNames(mRes.value);
+          if (adminModels.length > 0) models = adminModels;
+        }
+      } catch (err) {
+        if (!connected) {
+          connectError = err.message || "Unable to connect to Magpie Gateway";
+        }
+      }
     }
 
     const magpieById = new Map(magpieKeys.map((k) => [k.id, k]));
@@ -354,7 +380,9 @@ export async function startServer(opts = {}) {
           const next = settingsStore.update(body);
           let ping = { ok: false, error: "" };
           try {
-            await getClient().listKeys();
+            const c = getClient();
+            if (resolveAdminAuth().secret || mockMode) await c.listKeys();
+            else await c.listPublicModels();
             ping = { ok: true, error: "" };
           } catch (err) {
             ping = { ok: false, error: err.message };
@@ -444,9 +472,12 @@ export async function startServer(opts = {}) {
           }
           const existingRoot = treeStore.listRoots().find((r) => r.magpieKeyId === mkId);
           if (existingRoot) return existingRoot.id;
-          const client = getClient();
-          const { keys = [] } = await client.listKeys();
-          const mk = keys.find((k) => k.id === mkId);
+          let mk = !mockMode ? listLocalMagpieKeys(configDir).find((k) => k.id === mkId) : null;
+          if (!mk) {
+            const client = getClient();
+            const { keys = [] } = await client.listKeys();
+            mk = keys.find((k) => k.id === mkId);
+          }
           if (!mk) throw new MagpieError(`Magpie key "${mkId}" not found`, 404);
           const root = treeStore.upsertRoot({
             name: mk.name,
@@ -589,11 +620,10 @@ function emptySpend() {
 function extractModelNames(resp) {
   if (!resp) return [];
   const out = [];
-  if (Array.isArray(resp.models)) {
-    for (const m of resp.models) {
-      const id = typeof m === "string" ? m : m?.id || m?.name || "";
-      if (id) out.push(id);
-    }
+  const list = Array.isArray(resp.models) ? resp.models : Array.isArray(resp.data) ? resp.data : [];
+  for (const m of list) {
+    const id = typeof m === "string" ? m : m?.id || m?.name || "";
+    if (id) out.push(id);
   }
   if (Array.isArray(resp.providers)) {
     for (const p of resp.providers) {
