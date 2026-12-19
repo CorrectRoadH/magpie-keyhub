@@ -8,6 +8,7 @@ import test from "node:test";
 import { runCli, writeEnvFile } from "../cli/index.mjs";
 import { discoverMagpieAdminKey, discoverMagpieKeySecret } from "../lib/config.mjs";
 import { LedgerStore } from "../lib/ledger.mjs";
+import { PricingEngine } from "../lib/pricing.mjs";
 import { extractUsageFromJson, isInferencePath } from "../lib/proxy.mjs";
 import { TreeStore, modelAllowedByList, resolveKeyChain } from "../lib/tree.mjs";
 import { startServer } from "../server.mjs";
@@ -270,15 +271,36 @@ test("LedgerStore: immutable group attribution after key move & hierarchical bud
   assert.equal(check.nodeName, "Group A");
   assert.equal(check.unit, "tokens");
 
-  // extractUsageFromJson supports OpenAI, Anthropic, and Gemini shapes
+  // extractUsageFromJson supports OpenAI (prompt_tokens includes cached_tokens), Anthropic, and Gemini shapes
   assert.deepEqual(
     extractUsageFromJson({ usage: { prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: { cached_tokens: 3 } } }),
+    { input: 7, output: 5, cacheRead: 3, cacheWrite: 0 },
+  );
+  assert.deepEqual(
+    extractUsageFromJson({ usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 3 } }),
     { input: 10, output: 5, cacheRead: 3, cacheWrite: 0 },
   );
   assert.deepEqual(
     extractUsageFromJson({ usageMetadata: { promptTokenCount: 20, candidatesTokenCount: 7, cachedContentTokenCount: 4 } }),
-    { input: 20, output: 7, cacheRead: 4, cacheWrite: 0 },
+    { input: 16, output: 7, cacheRead: 4, cacheWrite: 0 },
   );
+
+  // PricingEngine calibrates exact rates from Magpie /v1/magpie/usage & backfills historical cost=0 entries
+  const pricing = new PricingEngine(dir);
+  const updated = pricing.ingestMagpieUsage({
+    models: [
+      { id: "google-vertex/gemini-embedding-001", model: "gemini-embedding-001", input: 4_000_000, output: 0, cache_read: 0, cache_write: 0, cost: 0.6 },
+      { id: "codex/gpt-6.3-astra", model: "gpt-6.3-astra", input: 1_000_000, output: 100_000, cache_read: 10_000_000, cache_write: 0, cost: 16.0 },
+    ],
+  });
+  assert.equal(updated, 2);
+  assert.equal(pricing.estimateCost("google-vertex/gemini-embedding-001", { input: 1_000_000 }), 0.15);
+  assert.ok(pricing.estimateCost("gpt-6.3-astra", { input: 1000, output: 200, cacheRead: 5000 }) > 0);
+  // Historical cost=0 record backfill via summarizeTree
+  const histLedger = new LedgerStore(mkTmp());
+  histLedger.append({ keyId: "k_h", rootId: "r_h", groupIds: ["g_h"], model: "google-vertex/gemini-embedding-001", input: 2_000_000, output: 0, cost: 0 });
+  const histSummary = histLedger.summarizeTree(new Date(), pricing);
+  assert.equal(histSummary.totals.today.cost, 0.3);
   assert.equal(isInferencePath("/v1/chat/completions"), true);
   assert.equal(isInferencePath("/kh/v1/chat/completions"), true);
   assert.equal(isInferencePath("/kh/v1/messages"), true);
@@ -360,7 +382,7 @@ test("Server end-to-end: auto-discovery, CORS/CSP, Tree CRUD, zero-copy streamin
       policy: {
         models: ["codex/gpt-6.3-astra"],
         aliases: { default: "codex/gpt-6.3-astra" },
-        budget: { period: "day", tokens: 400 },
+        budget: { period: "day", tokens: 320 },
       },
     });
     assert.equal(grpRes.status, 201);
@@ -424,10 +446,11 @@ test("Server end-to-end: auto-discovery, CORS/CSP, Tree CRUD, zero-copy streamin
     assert.equal(gemInf.xGoogApiKey, "sk-magpie-root-keyhub");
     assert.ok(!gemInf.path.includes(vSecret));
 
-    // 13. Usage aggregated in /api/state (230 + 85 + 60 = 375 tokens across 3 calls)
+    // 13. Usage aggregated in /api/state (150 + 85 + 55 = 290 tokens across 3 calls, with real USD cost)
     const afterState = await api("GET", "/api/state");
     assert.equal(afterState.data.spendSummary.today.calls, 3);
-    assert.equal(afterState.data.spendSummary.today.tokens, 375);
+    assert.equal(afterState.data.spendSummary.today.tokens, 290);
+    assert.ok(afterState.data.spendSummary.today.cost > 0);
 
     // 14. One more call succeeds and pushes total above 400 -> next call hits 429 budget_exceeded
     const call4 = await fetch(`${svc.url}v1/messages`, {

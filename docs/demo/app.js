@@ -18,7 +18,7 @@
       noRootDesc: "Link an existing Magpie Gateway Key or create a dedicated one so KeyHub can forward requests for your project groups and virtual keys.",
       quickCreateRoot: "Configure Upstream Key",
       bindExistingRoot: "Bind Existing Magpie Key",
-      searchKeys: "Filter groups, keys, owners, models…",
+      searchKeys: "Filter groups or keys…",
       expandAll: "Expand All",
       collapseAll: "Collapse All",
       edit: "Edit",
@@ -59,7 +59,7 @@
       noRootDesc: "新建或绑定任意已有 Magpie Gateway Key 作为转发通道，随后即可按项目分组管理所有虚拟 Key。",
       quickCreateRoot: "配置上游 Key",
       bindExistingRoot: "绑定已有 Magpie Key",
-      searchKeys: "搜索分组、Key、归属人、用途、模型…",
+      searchKeys: "搜索分组或 Key…",
       expandAll: "全部展开",
       collapseAll: "全部折叠",
       edit: "编辑",
@@ -96,13 +96,17 @@
   const state = {
     lang: paramLang ? (paramLang.toLowerCase().startsWith("zh") ? "zh" : "en") : sysLang,
     theme: paramTheme === "light" || paramTheme === "dark" ? paramTheme : "",
-    tab: params.get("tab") === "settings" ? "settings" : "tree",
     window: "month",
     data: null,
     collapsed: new Set(),
     search: "",
     staticDemo: Boolean(window.__KEYHUB_STATIC_DEMO__),
   };
+
+  // Monochrome 14px outline icons matching Magpie's native sidebar stroke style
+  const ICON_FOLDER = `<svg class="node-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.4 1.6h4.8A1.5 1.5 0 0 1 14 6.1v5.4a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7z"/></svg>`;
+  const ICON_FOLDER_OPEN = `<svg class="node-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 11.5v-7A1.5 1.5 0 0 1 3.5 3h2.6l1.3 1.5h4.6a1.5 1.5 0 0 1 1.5 1.5v.8"/><path d="M2 11.5 3.3 7.2A1.2 1.2 0 0 1 4.45 6.3h9.1a.9.9 0 0 1 .87 1.15l-1.15 4.2a1.3 1.3 0 0 1-1.25.95H3.1A1.1 1.1 0 0 1 2 11.5z"/></svg>`;
+  const ICON_KEY = `<svg class="node-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.2" cy="8" r="2.7"/><path d="M7.9 8H14m-2.5 0v2.1M13.5 8v1.6"/></svg>`;
 
   const t = (k) => (I18N[state.lang] && I18N[state.lang][k]) || I18N.en[k] || k;
   const esc = (s) =>
@@ -113,8 +117,21 @@
       .replace(/"/g, "&quot;")
       .replace(/'/g, "&#39;");
 
-  const fmtUsd = (n) => `$${Number(n || 0).toFixed(Number(n || 0) >= 10 ? 2 : 3)}`;
+  const fmtUsd = (n) => {
+    const v = Number(n || 0);
+    if (v <= 0) return "$0.00";
+    if (v < 0.001) return "<$0.001";
+    if (v < 0.1) return `$${v.toFixed(3)}`;
+    return `$${v.toFixed(2)}`;
+  };
   const fmtNum = (n) => Number(n || 0).toLocaleString();
+  const fmtTok = (n) => {
+    const v = Number(n || 0);
+    if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
+    if (v >= 1e6) return `${(v / 1e6).toFixed(1)}M`;
+    if (v >= 1e4) return `${(v / 1e3).toFixed(1)}K`;
+    return v.toLocaleString();
+  };
   const fmtRemaining = (iso) => {
     if (!iso) return "";
     const ms = Date.parse(iso) - Date.now();
@@ -165,7 +182,9 @@
     return json;
   }
 
-  function openModal(title, bodyHtml, buttons = []) {
+  function openModal(title, bodyHtml, buttons = [], { wide = false } = {}) {
+    const modalEl = document.getElementById("modal");
+    modalEl.classList.toggle("modal-lg", Boolean(wide));
     document.getElementById("modal-title").textContent = title;
     const bodyEl = document.getElementById("modal-body");
     bodyEl.innerHTML = bodyHtml;
@@ -214,8 +233,6 @@
     if (state.theme) document.documentElement.setAttribute("data-theme", state.theme);
     else document.documentElement.removeAttribute("data-theme");
     document.documentElement.lang = state.lang;
-    const btnBack = document.getElementById("btn-back");
-    if (btnBack) btnBack.textContent = t("back");
     const btnSettings = document.getElementById("btn-settings");
     if (btnSettings) btnSettings.textContent = t("navSettings");
     const searchInput = document.getElementById("key-search");
@@ -228,25 +245,8 @@
   function renderChrome() {
     applyThemeAndLang();
     const d = state.data;
-    const inSettings = state.tab === "settings";
-
-    const btnBack = document.getElementById("btn-back");
-    const btnSettings = document.getElementById("btn-settings");
-    const searchEl = document.getElementById("key-search");
-    const daysEl = document.getElementById("days-select");
     const toggleAllEl = document.getElementById("btn-toggle-all");
-    const newGrpEl = document.getElementById("btn-new-group");
-    const newKeyEl = document.getElementById("btn-quick-create");
     const summaryEl = document.getElementById("head-summary");
-
-    if (btnBack) btnBack.hidden = !inSettings;
-    if (btnSettings) btnSettings.hidden = inSettings;
-    if (searchEl) searchEl.hidden = inSettings;
-    if (daysEl) daysEl.hidden = inSettings;
-    if (toggleAllEl) toggleAllEl.hidden = inSettings;
-    if (newGrpEl) newGrpEl.hidden = inSettings;
-    if (newKeyEl) newKeyEl.hidden = inSettings;
-
     if (!d) return;
 
     const modeTag = document.getElementById("mode-tag");
@@ -261,17 +261,20 @@
     }
 
     if (summaryEl) {
-      if (inSettings) {
-        summaryEl.textContent = state.lang === "zh" ? "设置" : "Settings";
-      } else {
-        const tot = spendOf({ spend: d.spendSummary });
-        const activeKeys = d.keys.filter((k) => !k.off).length;
-        const usageText = tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`;
-        summaryEl.innerHTML = `${d.groups.length} ${state.lang === "zh" ? "分组" : "groups"} · ${activeKeys}/${d.keys.length} Keys · ${esc(usageText)} (${fmtNum(tot.calls)})`;
+      const tot = spendOf({ spend: d.spendSummary });
+      const activeKeys = d.keys.filter((k) => !k.off).length;
+      const parts = [
+        `${d.groups.length} ${state.lang === "zh" ? "分组" : "groups"}`,
+        `${activeKeys}/${d.keys.length} Keys`,
+      ];
+      if (tot.cost > 0) parts.push(fmtUsd(tot.cost));
+      if (tot.tokens > 0 || tot.calls > 0) {
+        parts.push(`${fmtTok(tot.tokens)} tok (${fmtNum(tot.calls)})`);
       }
+      summaryEl.textContent = parts.join(" · ");
     }
 
-    if (toggleAllEl && !inSettings) {
+    if (toggleAllEl) {
       const anyExpanded = d.groups.some((g) => !state.collapsed.has(g.id));
       toggleAllEl.textContent = anyExpanded ? t("collapseAll") : t("expandAll");
     }
@@ -282,7 +285,7 @@
       banner.className = "banner error";
       banner.innerHTML = `<span>${esc(d.connectError || "Magpie Admin API unavailable.")}</span>
         <button class="btn sm" id="banner-go-settings">${esc(t("navSettings"))}</button>`;
-      document.getElementById("banner-go-settings").onclick = () => switchTab("settings");
+      document.getElementById("banner-go-settings").onclick = () => openSettingsModal();
     } else if (state.staticDemo) {
       banner.hidden = false;
       banner.className = "banner";
@@ -293,16 +296,9 @@
     }
   }
 
-  function switchTab(tab) {
-    state.tab = tab;
-    renderChrome();
-    renderTab();
-  }
-
   function renderTab() {
     const root = document.getElementById("content");
     if (!state.data) return renderLoadingSkeleton(root);
-    if (state.tab === "settings") return renderSettings(root);
     return renderTree(root);
   }
 
@@ -319,12 +315,18 @@
       const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
       const cls = pct >= 95 ? "full" : pct >= 75 ? "warn" : "";
       return `<div class="budget-cell">
-        <div class="mono" style="font-size:11.5px;text-align:right">${budget.cost ? `$${Number(used).toFixed(2)} / $${cap}` : `${fmtNum(used)} / ${fmtNum(cap)}`} <span class="dim">/${esc(budget.period)}</span></div>
+        <div class="spend-usd">${budget.cost ? `${fmtUsd(used)} / $${cap}` : `${fmtTok(used)} / ${fmtTok(cap)}`} <span class="dim">/${esc(budget.period)}</span></div>
         <div class="budget-track"><div class="budget-fill ${cls}" style="width:${pct}%"></div></div>
+        ${cur.calls > 0 ? `<div class="spend-sub">${fmtTok(cur.tokens)} tok · ${fmtNum(cur.calls)}</div>` : ""}
       </div>`;
     }
+    if (cur.cost > 0) {
+      return `<div class="spend-usd">${fmtUsd(cur.cost)}</div>
+        <div class="spend-sub">${fmtTok(cur.tokens)} tok · ${fmtNum(cur.calls)}</div>`;
+    }
     if (cur.tokens > 0 || cur.calls > 0) {
-      return `<div class="mono" style="font-size:11.5px;text-align:right">${cur.cost > 0 ? fmtUsd(cur.cost) : `${fmtNum(cur.tokens)} tok`} <span class="dim">(${cur.calls})</span></div>`;
+      return `<div class="spend-usd">${fmtTok(cur.tokens)} tok</div>
+        <div class="spend-sub">${fmtNum(cur.calls)} ${state.lang === "zh" ? "次" : "calls"}</div>`;
     }
     return `<span class="dim" style="font-size:11.5px">—</span>`;
   }
@@ -388,11 +390,25 @@
       return subGroups.some((sg) => groupMatches(sg) || hasVisibleInSubtree(sg.id));
     };
 
-    const renderKeyRow = (k, depth) => {
-      const padLeft = 20 + depth * 20;
+    const renderGuides = (depth) => {
+      if (depth <= 0) return "";
+      return `<span class="tree-indent" aria-hidden="true">${'<span class="tree-guide"></span>'.repeat(depth)}</span>`;
+    };
+
+    const countSubtree = (groupId) => {
+      const subs = groupsByParent.get(groupId) || [];
+      let totalKeys = (keysByGroup.get(groupId) || []).length;
+      for (const sg of subs) {
+        totalKeys += countSubtree(sg.id).totalKeys;
+      }
+      return { directSubGroups: subs.length, totalKeys };
+    };
+
+    const renderKeyRow = (k, depth, parentGroup) => {
       const expired = k.expiresAt && Date.now() >= Date.parse(k.expiresAt);
+      const pName = String(parentGroup?.name || "").toLowerCase();
       const inlineTags = [
-        k.purpose || "",
+        k.purpose && k.purpose.toLowerCase() !== pName ? k.purpose : "",
         k.owner || "",
         k.expiresAt && !expired ? `TTL ${fmtRemaining(k.expiresAt)}` : "",
       ].filter(Boolean);
@@ -401,22 +417,25 @@
         : expired
           ? `<span class="row-meta err">· Expired</span>`
           : "";
-      const scope = [
-        k.masked,
-        ...(k.policy?.models || []).slice(0, 3),
-        (k.policy?.models || []).length > 3 ? `+${k.policy.models.length - 3}` : "",
+      const models = k.policy?.models || [];
+      const modelScope = [
+        ...models.slice(0, 3),
+        models.length > 3 ? `+${models.length - 3}` : "",
       ].filter(Boolean).join(" · ");
 
-      return `<div class="sub-row" style="padding-left:${padLeft}px">
+      return `<div class="sub-row key-row">
+        ${renderGuides(depth)}
+        ${ICON_KEY}
         <div class="who">
           <div class="name-line">
             <span class="name">${esc(k.name)}</span>
+            <span class="key-chip">${esc(k.masked)}</span>
             ${inlineTags.length ? `<span class="row-meta">${esc(inlineTags.join(" · "))}</span>` : ""}
             ${statusHtml}
           </div>
-          <div class="sub">${esc(scope)}</div>
+          ${modelScope ? `<div class="sub">${esc(modelScope)}</div>` : ""}
         </div>
-        <div style="min-width:110px;text-align:right">${renderBudgetCell(k.policy?.budget, k.spend)}</div>
+        <div class="spend-col">${renderBudgetCell(k.policy?.budget, k.spend)}</div>
         <div class="actions">
           <button class="btn ghost" data-kact="connect" data-id="${esc(k.id)}">${esc(t("connectSnippet"))}</button>
           <button class="btn ghost" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>
@@ -427,7 +446,7 @@
       </div>`;
     };
 
-    const renderGroupNodes = (parentGroupId, depth) => {
+    const renderGroupNodes = (parentGroupId, depth, parentGroup = null) => {
       const subGroups = (groupsByParent.get(parentGroupId) || []).filter(
         (g) => !q || groupMatches(g) || hasVisibleInSubtree(g.id),
       );
@@ -436,27 +455,39 @@
 
       subGroups.forEach((g) => {
         const isOpen = !state.collapsed.has(g.id);
-        const padLeft = 14 + depth * 20;
         const pol = g.policy || {};
         const upstream = rootById.get(g.rootId);
         const viaTag = depth === 0 && roots.length > 1 && upstream ? `via ${upstream.name}` : "";
-        const inlineMeta = [g.slug, g.purpose, g.owner, viaTag].filter((v, i, arr) => v && arr.indexOf(v) === i);
+        const counts = countSubtree(g.id);
+        const countLabel = counts.directSubGroups > 0
+          ? (state.lang === "zh" ? `${counts.directSubGroups} 子组 · ${counts.totalKeys} Keys` : `${counts.directSubGroups} sub · ${counts.totalKeys} keys`)
+          : counts.totalKeys > 0
+            ? `${counts.totalKeys} ${counts.totalKeys === 1 ? "Key" : "Keys"}`
+            : (state.lang === "zh" ? "空分组" : "empty");
+        const extraMeta = [
+          g.purpose && g.purpose.toLowerCase() !== g.name.toLowerCase() ? g.purpose : "",
+          g.owner || "",
+          viaTag,
+        ].filter(Boolean);
         const subParts = [
           g.description,
           ...(pol.models || []).slice(0, 3),
         ].filter(Boolean).join(" · ");
 
-        out.push(`<div class="row clickable ${isOpen ? "open" : ""}" style="padding-left:${padLeft}px" data-toggle-node="${esc(g.id)}">
+        out.push(`<div class="row group-row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(g.id)}" title="${esc(g.slug)}">
+          ${renderGuides(depth)}
           <span class="chev">›</span>
+          ${isOpen ? ICON_FOLDER_OPEN : ICON_FOLDER}
           <div class="who">
             <div class="name-line">
               <span class="name">${esc(g.name)}</span>
-              ${inlineMeta.length ? `<span class="row-meta mono">${esc(inlineMeta.join(" · "))}</span>` : ""}
+              <span class="group-count">${esc(countLabel)}</span>
+              ${extraMeta.length ? `<span class="row-meta">${esc(extraMeta.join(" · "))}</span>` : ""}
               ${g.off ? `<span class="row-meta err">· Paused</span>` : ""}
             </div>
             ${subParts ? `<div class="sub">${esc(subParts)}</div>` : ""}
           </div>
-          <div style="min-width:110px;text-align:right">${renderBudgetCell(pol.budget, g.spend)}</div>
+          <div class="spend-col">${renderBudgetCell(pol.budget, g.spend)}</div>
           <div class="actions" data-stop-prop="1">
             <button class="btn ghost" data-gact="add-key" data-id="${esc(g.id)}">${esc(t("addKey"))}</button>
             <button class="btn ghost" data-gact="add-sub" data-id="${esc(g.id)}">${esc(t("addSubGroup"))}</button>
@@ -467,12 +498,12 @@
         </div>`);
 
         if (isOpen) {
-          out.push(...renderGroupNodes(g.id, depth + 1));
+          out.push(...renderGroupNodes(g.id, depth + 1, g));
         }
       });
 
       directKeys.forEach((k) => {
-        out.push(renderKeyRow(k, depth));
+        out.push(renderKeyRow(k, depth, parentGroup));
       });
 
       return out;
@@ -576,84 +607,107 @@
     });
   }
 
-  // ---- TAB: SETTINGS ----
-  function renderSettings(root) {
-    const s = state.data.settings || {};
-    const cliQuick = `# Create dedicated Magpie 'keyhub' root key
+  // ---- SETTINGS MODAL (matches official Magpie popover Settings) ----
+  function openSettingsModal() {
+    const d = state.data || {};
+    const s = d.settings || {};
+    const zh = state.lang === "zh";
+    const cliQuick = `# Create upstream Magpie key
 npx magpie-keyhub root init --name keyhub
 
 # Create a group & issue a virtual key into .env
 npx magpie-keyhub groups create Reader --slug reader --cost-week 100
 npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-env ~/Code/reader/.env`;
 
-    root.innerHTML = `
-      <div class="grid-2">
-        <section class="panel">
-          <div class="panel-head"><h2>KeyHub &amp; Magpie Connection</h2></div>
-          <div class="form">
+    openModal(
+      zh ? "设置" : "Settings",
+      `<div class="form">
+        <div class="settings-sec">
+          <div class="settings-sec-head">
+            <h4>${zh ? "上游 Magpie Key" : "Upstream Magpie Keys"}</h4>
+            <button class="btn ghost" id="btn-settings-add-root">${esc(t("addRoot"))}</button>
+          </div>
+          <div class="list">
+            ${(d.roots || []).map((r) => `<div class="row" style="min-height:42px;padding:7px 12px">
+              ${ICON_KEY}
+              <div class="who">
+                <div class="name-line">
+                  <span class="name" style="font-size:13px">${esc(r.name)}</span>
+                  <span class="key-chip">${esc(r.magpieKeyMasked || r.magpieKeyId)}</span>
+                </div>
+                ${r.description ? `<div class="sub">${esc(r.description)}</div>` : ""}
+              </div>
+              <div class="actions"><button class="btn ghost" data-set-edit-root="${esc(r.id)}">${esc(t("edit"))}</button></div>
+            </div>`).join("") || `<div class="empty" style="padding:16px">${zh ? "尚未配置上游 Key" : "No upstream keys configured."}</div>`}
+          </div>
+        </div>
+
+        <div class="settings-sec">
+          <div class="settings-sec-head">
+            <h4>${zh ? "代理与连接" : "Proxy & Connection"}</h4>
+            <span class="row-meta">${d.listenLan ? "LAN 0.0.0.0" : "Loopback 127.0.0.1"}</span>
+          </div>
+          <div class="form-row">
             <div class="field">
-              <label>Upstream Magpie URL (loopback)</label>
+              <label>${zh ? "上游 Magpie 地址" : "Upstream Magpie URL"}</label>
               <input class="input" id="set-gw" value="${esc(s.gatewayUrl || "")}" placeholder="http://127.0.0.1:3425">
             </div>
             <div class="field">
-              <label>KeyHub Proxy Public URL (for Copy Connect snippets)</label>
+              <label>${zh ? "KeyHub 代理访问地址（接入代码用）" : "Public Proxy URL (for Connect snippets)"}</label>
               <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="http://127.0.0.1:3517">
-              <div class="hint">Clients send <code>kh_...</code> virtual keys to this endpoint's <code>/v1</code>; KeyHub swaps to the Root Magpie key and streams to Magpie loopback.</div>
             </div>
-            <div class="field">
-              <label>Magpie Admin Key ${
-                s.adminKeySource === "magpie-caller-keys"
-                  ? `<span class="chip green">Auto-reused from Magpie (${esc(s.adminKeyName || s.adminKeyMasked)})</span>`
-                  : s.hasAdminKey
-                    ? `<span class="chip green">Configured (${esc(s.adminKeyMasked)})</span>`
-                    : `<span class="chip amber">Not set</span>`
-              }</label>
-              <input class="input" id="set-key" type="password" placeholder="Optional override (leave blank to reuse Magpie's key)">
-            </div>
-            <div><button class="btn primary" id="btn-save-settings">${esc(t("saveSettings"))}</button></div>
           </div>
-        </section>
-
-        <section class="panel">
-          <div class="panel-head"><h2>Upstream Magpie Root Keys</h2><button class="btn ghost" id="btn-settings-add-root">${esc(t("addRoot"))}</button></div>
-          <div class="list">
-            ${(state.data.roots || []).map((r) => `<div class="row">
-              <div class="who">
-                <div class="name-line"><span class="name">${esc(r.name)}</span><span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span></div>
-                <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)}${r.description ? ` · ${esc(r.description)}` : ""}</div>
-              </div>
-              <div class="actions"><button class="btn ghost" data-set-edit-root="${esc(r.id)}">${esc(t("edit"))}</button></div>
-            </div>`).join("") || `<div class="empty">No root keys configured.</div>`}
+          <div class="field">
+            <label>${zh ? "Magpie 管理 Key" : "Magpie Admin Key"} <span class="row-meta">${
+              s.adminKeySource === "magpie-caller-keys"
+                ? (zh ? `· 已自动复用 Magpie (${esc(s.adminKeyName || s.adminKeyMasked)})` : `· Auto-reused (${esc(s.adminKeyName || s.adminKeyMasked)})`)
+                : s.hasAdminKey
+                  ? `· ${esc(s.adminKeyMasked)}`
+                  : (zh ? "· 未设置" : "· Not set")
+            }</span></label>
+            <input class="input" id="set-key" type="password" placeholder="${zh ? "留空则自动复用 Magpie 的管理 Key" : "Leave blank to reuse Magpie's key"}">
           </div>
-        </section>
+        </div>
 
-        <section class="panel">
-          <div class="panel-head"><h2>CLI (magpie-keyhub)</h2><button class="btn xs" id="btn-copy-cli">${esc(t("copy"))}</button></div>
-          <div class="panel-sub">LAN / K3s proxy mode: ${state.data.listenLan ? `<span class="chip green">Enabled (0.0.0.0)</span>` : `<span class="chip">Loopback only (127.0.0.1)</span>`}</div>
-          <pre class="code-box">${esc(cliQuick)}</pre>
-        </section>
-      </div>
-    `;
+        <div class="settings-sec">
+          <details class="cli-details">
+            <summary>${zh ? "CLI 快捷命令 (magpie-keyhub)" : "CLI Quickstart (magpie-keyhub)"}</summary>
+            <pre class="code-box">${esc(cliQuick)}</pre>
+            <div style="margin-top:6px"><button class="btn xs" id="btn-copy-cli">${esc(t("copy"))}</button></div>
+          </details>
+        </div>
+      </div>`,
+      [
+        { label: t("close"), onClick: closeModal },
+        {
+          label: t("saveSettings"),
+          cls: "primary",
+          onClick: async () => {
+            try {
+              const res = await api("PUT", "/settings", {
+                gatewayUrl: document.getElementById("set-gw").value.trim(),
+                publicUrl: document.getElementById("set-pub").value.trim(),
+                adminKey: document.getElementById("set-key").value.trim() || "__KEEP__",
+              });
+              closeModal();
+              toast(res.ping?.ok ? (zh ? "已保存" : "Saved") : `Saved (${res.ping?.error || "offline"})`, res.ping?.ok ? "ok" : "err");
+              await loadAll();
+            } catch (e) { toast(e.message, "err"); }
+          },
+        },
+      ],
+      { wide: true },
+    );
 
-    document.getElementById("btn-settings-add-root").onclick = () => openRootModal(null);
-    root.querySelectorAll("[data-set-edit-root]").forEach((b) => {
+    const bodyEl = document.getElementById("modal-body");
+    bodyEl.querySelector("#btn-settings-add-root").onclick = () => openRootModal(null);
+    bodyEl.querySelectorAll("[data-set-edit-root]").forEach((b) => {
       b.onclick = () => {
-        const r = (state.data.roots || []).find((x) => x.id === b.dataset.setEditRoot);
+        const r = (d.roots || []).find((x) => x.id === b.dataset.setEditRoot);
         if (r) openRootModal(r);
       };
     });
-    document.getElementById("btn-copy-cli").onclick = () => copyText(cliQuick);
-    document.getElementById("btn-save-settings").onclick = async () => {
-      try {
-        const res = await api("PUT", "/settings", {
-          gatewayUrl: document.getElementById("set-gw").value.trim(),
-          publicUrl: document.getElementById("set-pub").value.trim(),
-          adminKey: document.getElementById("set-key").value.trim() || "__KEEP__",
-        });
-        toast(res.ping?.ok ? "Saved & connected!" : `Saved (${res.ping?.error || "offline"})`, res.ping?.ok ? "ok" : "err");
-        await loadAll();
-      } catch (e) { toast(e.message, "err"); }
-    };
+    bodyEl.querySelector("#btn-copy-cli").onclick = () => copyText(cliQuick);
   }
 
   // ---- MODALS ----
@@ -945,8 +999,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
     return period && cost > 0 ? { period, cost } : null;
   }
 
-  document.getElementById("btn-back").onclick = () => switchTab("tree");
-  document.getElementById("btn-settings").onclick = () => switchTab("settings");
+  document.getElementById("btn-settings").onclick = () => openSettingsModal();
   document.getElementById("key-search").oninput = (e) => { state.search = e.target.value; renderTab(); };
   document.getElementById("btn-toggle-all").onclick = () => {
     const groups = state.data?.groups || [];

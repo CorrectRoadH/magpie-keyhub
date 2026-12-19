@@ -105,6 +105,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html, body {
   margin: 0;
   min-height: 100%;
@@ -282,7 +283,7 @@ html, body {
   border-color: transparent;
   color: var(--muted);
   font-weight: 450;
-  padding: 3px 7px;
+  padding: 3px 6px;
   font-size: 12px;
 }
 .btn.ghost:hover {
@@ -418,25 +419,95 @@ html, body {
 .row {
   display: flex;
   align-items: center;
-  gap: 12px;
-  min-height: 52px;
+  gap: 10px;
+  min-height: 48px;
   padding: 9px 14px;
   transition: background .12s;
 }
 .row.clickable { cursor: pointer; }
 .row.clickable:hover { background: var(--card-2); }
 .row + .row,
+.row + .sub-row,
+.sub-row + .row,
 .group-body + .row,
 .row + .group-body { border-top: 1px solid var(--line-2); }
 .row .chev {
-  width: 14px;
+  width: 12px;
   text-align: center;
   color: var(--muted);
-  font-size: 11px;
+  font-size: 12px;
   flex: none;
   transition: transform .15s;
 }
 .row.open .chev { transform: rotate(90deg); color: var(--fg); }
+.node-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+}
+.row.group-row.open .node-icon { color: var(--fg-2); }
+.sub-row.key-row .node-icon { color: var(--faint); }
+.tree-indent {
+  display: inline-flex;
+  align-self: stretch;
+  flex: none;
+  margin: -9px 0;
+}
+.sub-row .tree-indent { margin: -7px 0; }
+.tree-guide {
+  width: 20px;
+  position: relative;
+  flex: none;
+}
+.tree-guide::before {
+  content: "";
+  position: absolute;
+  left: 7px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line-2);
+}
+.key-chip {
+  display: inline-flex;
+  align-items: center;
+  font-family: var(--code);
+  font-size: 11px;
+  color: var(--fg-2);
+  background: var(--pill);
+  border: 1px solid var(--line-2);
+  padding: 0 6px;
+  line-height: 1.55;
+  border-radius: 5px;
+}
+.group-count {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-family: var(--code);
+  font-weight: 400;
+}
+.spend-col {
+  min-width: 120px;
+  text-align: right;
+  flex: none;
+  font-family: var(--code);
+}
+.spend-usd {
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--fg);
+  line-height: 1.3;
+}
+.spend-sub {
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 1.3;
+  margin-top: 1px;
+}
 .row .who { min-width: 0; flex: 1 1 auto; }
 .row .name-line {
   display: flex;
@@ -447,7 +518,7 @@ html, body {
 }
 .row .name {
   font-size: 13.5px;
-  font-weight: 550;
+  font-weight: 600;
   letter-spacing: -.005em;
   color: var(--fg);
 }
@@ -502,17 +573,26 @@ html, body {
 .sub-row {
   display: flex;
   align-items: center;
-  gap: 10px;
-  min-height: 46px;
-  padding: 8px 14px 8px 34px;
+  gap: 9px;
+  min-height: 44px;
+  padding: 7px 14px;
   border-top: 1px solid var(--line-2);
   background: var(--card-2);
   transition: background .12s;
 }
 .sub-row:hover { background: var(--card); }
 .sub-row .who { min-width: 0; flex: 1 1 auto; }
-.sub-row .name { font-size: 12.5px; font-weight: 500; }
-.sub-row .sub { font-size: 11px; color: var(--muted); font-family: var(--code); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-row .name-line { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; min-width: 0; }
+.sub-row .name { font-size: 13px; font-weight: 480; color: var(--fg); }
+.sub-row .sub { font-size: 11px; color: var(--muted); font-family: var(--code); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sub-row .actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: .72;
+  transition: opacity .12s;
+}
 .tree-branch { color: var(--faint); font-family: var(--code); font-size: 11px; flex: none; user-select: none; }
 .summary-strip {
   display: flex;
@@ -659,6 +739,35 @@ tbody tr:hover { background: var(--card-2); }
   overflow: hidden;
   backdrop-filter: blur(12px);
 }
+.modal.modal-lg { max-width: 660px; }
+.settings-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-sec + .settings-sec {
+  padding-top: 12px;
+  border-top: 1px solid var(--line-2);
+}
+.settings-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.settings-sec-head h4 {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--fg);
+}
+details.cli-details summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--muted);
+  user-select: none;
+}
+details.cli-details[open] summary { margin-bottom: 8px; color: var(--fg-2); }
 .modal-head {
   padding: 12px 16px;
   border-bottom: 1px solid var(--line);

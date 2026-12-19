@@ -17,6 +17,7 @@ import {
 } from "./lib/config.mjs";
 import { LedgerStore } from "./lib/ledger.mjs";
 import { MagpieClient, MagpieError } from "./lib/magpie-client.mjs";
+import { PricingEngine } from "./lib/pricing.mjs";
 import { handleInferenceProxy, isInferencePath } from "./lib/proxy.mjs";
 import { TreeStore, sanitizeKey } from "./lib/tree.mjs";
 
@@ -133,6 +134,7 @@ export async function startServer(opts = {}) {
 
   const treeStore = new TreeStore(configDir);
   const ledger = new LedgerStore(configDir);
+  const pricing = new PricingEngine(configDir);
 
   // Seed mock tree if running --mock with empty store
   if (mockMode && treeStore.listRoots().length === 0) {
@@ -217,10 +219,16 @@ export async function startServer(opts = {}) {
 
   const loadSnapshot = async () => {
     const tree = treeStore.load();
-    const stats = ledger.summarizeTree();
     const settings = settingsStore.read();
     const auth = resolveAdminAuth();
     const client = getClient();
+
+    // Kick off non-blocking background pricing sync from Magpie /v1/magpie/usage (cached 5 min)
+    if (!mockMode) {
+      pricing.syncFromMagpie(client, { period: "today" }).catch(() => {});
+    }
+
+    const stats = ledger.summarizeTree(new Date(), pricing);
 
     let magpieKeys = [];
     let models = [];
@@ -312,6 +320,7 @@ export async function startServer(opts = {}) {
         return await handleInferenceProxy(req, res, {
           treeStore,
           ledger,
+          pricing,
           resolveUpstream: resolveUpstreamUrl,
           resolveRootSecret,
         });
