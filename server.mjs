@@ -291,6 +291,7 @@ export async function startServer(opts = {}) {
         adminKeyMasked: maskSecret(auth.secret),
       },
       spendSummary: stats.totals,
+      pricingSource: pricing.catalogPath ? "magpie-catalog" : pricing.usageRates.size > 0 ? "magpie-usage" : "none",
       roots,
       groups,
       keys,
@@ -540,22 +541,30 @@ function emptySpend() {
 
 function extractModelNames(resp) {
   if (!resp) return [];
+  const out = [];
   if (Array.isArray(resp.models)) {
-    return resp.models.map((m) => (typeof m === "string" ? m : m?.id || m?.name || "")).filter(Boolean);
+    for (const m of resp.models) {
+      const id = typeof m === "string" ? m : m?.id || m?.name || "";
+      if (id) out.push(id);
+    }
   }
   if (Array.isArray(resp.providers)) {
-    const out = [];
     for (const p of resp.providers) {
-      const pid = p.id || p.name;
-      if (pid) out.push(`${pid}/*`);
-      for (const m of p.models || []) {
+      const pid = typeof p === "string" ? p : p?.id || p?.name || "";
+      if (pid) out.push(pid.includes("/") ? pid : `${pid}/*`);
+      for (const m of p?.models || []) {
         const mid = typeof m === "string" ? m : m?.id || m?.name;
         if (mid) out.push(mid.includes("/") ? mid : `${pid}/${mid}`);
       }
     }
-    return [...new Set(out)];
   }
-  return [];
+  const uniq = [...new Set(out)];
+  // Keep Magpie routing groups (`group/*`) and provider wildcards easy to find first
+  uniq.sort((a, b) => {
+    const rank = (s) => (s.startsWith("group/") ? 0 : s.endsWith("/*") ? 1 : 2);
+    return rank(a) - rank(b) || a.localeCompare(b);
+  });
+  return uniq;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

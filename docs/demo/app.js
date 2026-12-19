@@ -810,7 +810,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           <div class="field"><label>Purpose (prod/dev/eval/ci, optional)</label><input class="input" id="g-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
         </div>
         <div class="field"><label>Description</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
-        <div class="field"><label>Allowed Models (comma-separated, blank = inherit all)</label><input class="input mono" id="g-models" value="${esc((pol.models || []).join(", "))}" placeholder="codex/gpt-6.3-astra, group/deepseek-v4-1-flash"></div>
+        <div class="field"><label>Allowed Models (Magpie models / routing groups, blank = inherit all)</label><div id="g-models-picker"></div></div>
         <div class="field"><label>Model Aliases (alias=provider/model per line)</label><textarea class="textarea" id="g-aliases">${esc(aliasText)}</textarea></div>
         <div class="form-row">
           <div class="field">
@@ -838,7 +838,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
               purpose: document.getElementById("g-purpose").value.trim(),
               description: document.getElementById("g-desc").value.trim(),
               policy: {
-                models: splitCsv(document.getElementById("g-models").value),
+                models: getGroupModels(),
                 aliases: parseAliases(document.getElementById("g-aliases").value),
                 budget: buildBudget(document.getElementById("g-period").value, document.getElementById("g-cost").value),
               },
@@ -854,6 +854,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
         },
       ],
     );
+    const getGroupModels = mountModelPicker(document.getElementById("g-models-picker"), pol.models || []);
   }
 
   function openKeyModal(existing, defaults = {}) {
@@ -889,7 +890,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           </div>
           <div class="field"><label>Key Budget (USD)</label><input class="input" id="k-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="30"></div>
         </div>
-        <div class="field"><label>Narrow Models (optional, blank = inherit group)</label><input class="input mono" id="k-models" value="${esc((pol.models || []).join(", "))}"></div>
+        <div class="field"><label>Narrow Models (optional, blank = inherit group)</label><div id="k-models-picker"></div></div>
         ${
           !isEdit
             ? `<div class="form-row">
@@ -915,7 +916,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
               owner: document.getElementById("k-owner").value.trim(),
               purpose: document.getElementById("k-purpose").value.trim(),
               policy: {
-                models: splitCsv(document.getElementById("k-models").value),
+                models: getKeyModels(),
                 budget: buildBudget(document.getElementById("k-period").value, document.getElementById("k-cost").value),
               },
             };
@@ -942,6 +943,87 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
         },
       ],
     );
+    const getKeyModels = mountModelPicker(document.getElementById("k-models-picker"), pol.models || []);
+  }
+
+  function mountModelPicker(container, initial = []) {
+    const selected = [...new Set((initial || []).map((s) => String(s).trim()).filter(Boolean))];
+    const catalog = state.data?.models || [];
+    const zh = state.lang === "zh";
+
+    container.className = "model-picker";
+    container.innerHTML = `
+      <div class="pick-tags"></div>
+      <input class="input mono" placeholder="${zh ? "搜索 Magpie 模型或路由组（回车添加）…" : "Search Magpie models or group/* (Enter to add)…"}">
+      <div class="pick-drop" hidden></div>
+    `;
+    const tagsEl = container.querySelector(".pick-tags");
+    const inputEl = container.querySelector("input");
+    const dropEl = container.querySelector(".pick-drop");
+
+    const addModel = (val) => {
+      for (const item of splitCsv(val)) {
+        if (item && !selected.includes(item)) selected.push(item);
+      }
+      inputEl.value = "";
+      renderTags();
+      renderDrop();
+    };
+
+    const renderTags = () => {
+      tagsEl.innerHTML = selected
+        .map((m, idx) => `<span class="pick-tag">${esc(m)}<button type="button" data-rm="${idx}" aria-label="Remove">×</button></span>`)
+        .join("");
+      tagsEl.querySelectorAll("[data-rm]").forEach((b) => {
+        b.onclick = () => {
+          selected.splice(Number(b.dataset.rm), 1);
+          renderTags();
+          renderDrop();
+        };
+      });
+    };
+
+    const renderDrop = () => {
+      const q = inputEl.value.trim().toLowerCase();
+      const avail = catalog.filter((m) => !selected.includes(m) && (!q || m.toLowerCase().includes(q))).slice(0, 40);
+      if (!avail.length && !q) {
+        dropEl.hidden = true;
+        return;
+      }
+      const rows = avail.map((m) => {
+        const kind = m.startsWith("group/") ? (zh ? "路由组" : "route group") : m.endsWith("/*") ? (zh ? "通配" : "wildcard") : "";
+        return `<button type="button" class="pick-opt" data-pick="${esc(m)}"><span>${esc(m)}</span>${kind ? `<span class="pick-kind">${esc(kind)}</span>` : ""}</button>`;
+      });
+      if (q && !selected.includes(inputEl.value.trim()) && !avail.some((m) => m.toLowerCase() === q)) {
+        rows.unshift(`<button type="button" class="pick-opt" data-pick="${esc(inputEl.value.trim())}"><span>+ ${esc(inputEl.value.trim())}</span><span class="pick-kind">${zh ? "自定义" : "custom"}</span></button>`);
+      }
+      dropEl.innerHTML = rows.join("");
+      dropEl.hidden = rows.length === 0;
+      dropEl.querySelectorAll("[data-pick]").forEach((b) => {
+        b.onmousedown = (e) => {
+          e.preventDefault();
+          addModel(b.dataset.pick);
+        };
+      });
+    };
+
+    inputEl.onfocus = renderDrop;
+    inputEl.oninput = renderDrop;
+    inputEl.onkeydown = (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        if (inputEl.value.trim()) addModel(inputEl.value);
+      } else if (e.key === "Escape") {
+        dropEl.hidden = true;
+      }
+    };
+    inputEl.onblur = () => { setTimeout(() => { dropEl.hidden = true; }, 120); };
+
+    renderTags();
+    return () => {
+      if (inputEl.value.trim()) addModel(inputEl.value);
+      return [...selected];
+    };
   }
 
   function openConnectModal(k, plainSecret = "") {

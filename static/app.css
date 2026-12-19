@@ -712,6 +712,71 @@ tbody tr:hover { background: var(--card-2); }
 .field { display: flex; flex-direction: column; gap: 4px; }
 .field label { font-size: 12px; font-weight: 500; color: var(--fg-2); }
 .field .hint { font-size: 11px; color: var(--muted); }
+.model-picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pick-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.pick-tags:empty { display: none; }
+.pick-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--code);
+  font-size: 11.5px;
+  background: var(--pill);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+.pick-tag button {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  line-height: 1;
+}
+.pick-tag button:hover { color: var(--fg); }
+.pick-drop {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  margin-top: 4px;
+  max-height: 200px;
+  overflow-y: auto;
+  background: var(--pop-bg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow);
+  z-index: 40;
+}
+.pick-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  font-family: var(--code);
+  font-size: 12px;
+  text-align: left;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+.pick-opt:hover { background: var(--pill); }
+.pick-opt .pick-kind { font-family: var(--font); font-size: 11px; color: var(--muted); }
 .check-row { display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
 .check-row input { width: auto; }
 

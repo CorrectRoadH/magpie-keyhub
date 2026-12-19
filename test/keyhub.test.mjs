@@ -285,17 +285,38 @@ test("LedgerStore: immutable group attribution after key move & hierarchical bud
     { input: 16, output: 7, cacheRead: 4, cacheWrite: 0 },
   );
 
-  // PricingEngine calibrates exact rates from Magpie /v1/magpie/usage & backfills historical cost=0 entries
-  const pricing = new PricingEngine(dir);
-  const updated = pricing.ingestMagpieUsage({
-    models: [
-      { id: "google-vertex/gemini-embedding-001", model: "gemini-embedding-001", input: 4_000_000, output: 0, cache_read: 0, cache_write: 0, cost: 0.6 },
-      { id: "codex/gpt-6.3-astra", model: "gpt-6.3-astra", input: 1_000_000, output: 100_000, cache_read: 10_000_000, cache_write: 0, cost: 16.0 },
-    ],
-  });
-  assert.equal(updated, 2);
+  // PricingEngine reuses Magpie's own models.json catalog (including tiered context pricing)
+  const fakeCatalogPath = path.join(dir, "models.json");
+  fs.writeFileSync(
+    fakeCatalogPath,
+    JSON.stringify({
+      openai: {
+        models: {
+          "gpt-6.3-astra": {
+            cost: {
+              input: 8,
+              output: 40,
+              cache_read: 0.4,
+              cache_write: 10,
+              tiers: [{ input: 16, output: 60, cache_read: 0.8, cache_write: 20, tier: { type: "context", size: 272000 } }],
+            },
+          },
+        },
+      },
+      "google-vertex": {
+        models: {
+          "gemini-embedding-001": { cost: { input: 0.15, output: 0 } },
+        },
+      },
+    }),
+  );
+  const pricing = new PricingEngine(dir, { catalogPaths: [fakeCatalogPath] });
+  assert.equal(pricing.catalogPath, fakeCatalogPath);
   assert.equal(pricing.estimateCost("google-vertex/gemini-embedding-001", { input: 1_000_000 }), 0.15);
-  assert.ok(pricing.estimateCost("gpt-6.3-astra", { input: 1000, output: 200, cacheRead: 5000 }) > 0);
+  // Standard context tier: 1000*8 + 200*40 + 5000*0.4 = 18000 / 1e6 = 0.018
+  assert.equal(pricing.estimateCost("codex/gpt-6.3-astra", { input: 1000, output: 200, cacheRead: 5000 }), 0.018);
+  // Over 272k context tier: 300000*16 / 1e6 = 4.8
+  assert.equal(pricing.estimateCost("codex/gpt-6.3-astra", { input: 300000, output: 0, cacheRead: 0 }), 4.8);
   // Historical cost=0 record backfill via summarizeTree
   const histLedger = new LedgerStore(mkTmp());
   histLedger.append({ keyId: "k_h", rootId: "r_h", groupIds: ["g_h"], model: "google-vertex/gemini-embedding-001", input: 2_000_000, output: 0, cost: 0 });
@@ -316,7 +337,13 @@ test("Server end-to-end: auto-discovery, CORS/CSP, Tree CRUD, zero-copy streamin
   const fake = createFakeMagpie();
   const magpieUrl = await fake.listen();
 
-  // Write Magpie caller-keys.json (array format) to test automatic admin + root key secret discovery
+  // Write Magpie caller-keys.json (array format) and models.json catalog to test automatic discovery
+  fs.writeFileSync(
+    path.join(dir, "models.json"),
+    JSON.stringify({
+      openai: { models: { "gpt-6.3-astra": { cost: { input: 8, output: 40, cache_read: 0.4, cache_write: 10 } } } },
+    }),
+  );
   fs.writeFileSync(
     path.join(dir, "caller-keys.json"),
     JSON.stringify([
