@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh" data-theme="dark">
+<html lang="zh">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -12,37 +12,26 @@
     <header class="page-head">
       <div class="head-row">
         <div class="head-left">
-          <nav class="seg-nav" id="nav" role="tablist">
-            <button class="nav-item active" data-tab="tree" role="tab">
-              <span data-i18n="navTree">Key 树</span>
-              <span class="nav-badge" id="badge-keys">0</span>
-            </button>
-            <button class="nav-item" data-tab="settings" role="tab">
-              <span data-i18n="navSettings">设置</span>
-            </button>
-          </nav>
+          <button class="btn ghost" id="btn-back" hidden>‹ 返回</button>
+          <span class="summary-meta" id="head-summary"></span>
           <span class="mode-tag" id="mode-tag" hidden>DEMO</span>
-          <div class="conn-pill" id="conn-pill" title="Magpie connection status">
-            <span class="dot"></span>
-            <span id="conn-label">Connecting…</span>
-          </div>
         </div>
 
-        <div class="head-right">
+        <div class="head-right" id="head-actions">
+          <input id="key-search" class="input sm" style="width:210px" placeholder="搜索分组、Key、模型…">
           <select id="days-select" class="select sm" aria-label="Spend window">
             <option value="today">Today</option>
             <option value="week">Week</option>
             <option value="month" selected>Month</option>
             <option value="total">Total</option>
           </select>
-          <button class="btn ghost" id="btn-refresh" data-i18n="refresh">刷新</button>
+          <button class="btn ghost" id="btn-toggle-all">全部折叠</button>
           <button class="btn ghost" id="btn-new-group" data-i18n="newGroup">+ 分组</button>
           <button class="btn sm" id="btn-quick-create" data-i18n="newKey">+ 新建 Key</button>
-          <button class="icon-btn" id="btn-lang" title="Switch language">EN</button>
-          <button class="icon-btn" id="btn-theme" title="Toggle theme">☀</button>
+          <button class="btn ghost" id="btn-settings">设置 ›</button>
         </div>
       </div>
-      <h1 id="page-title" class="sr-only">Key Tree</h1>
+      <h1 id="page-title" class="sr-only">Keys</h1>
     </header>
 
     <div id="banner" class="banner" hidden></div>

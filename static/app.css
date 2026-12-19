@@ -130,8 +130,12 @@ html, body {
   top: 0;
   z-index: 20;
   background: var(--bg);
-  padding: 2px 0 10px;
-  border-bottom: 1px solid var(--line-2);
+  padding: 2px 0 4px;
+}
+.summary-meta {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: var(--code);
 }
 
 .head-row {

@@ -3,19 +3,20 @@
 
   const I18N = {
     en: {
-      navTree: "Key Tree",
-      navSettings: "Settings",
+      navTree: "Keys",
+      navSettings: "Settings ›",
+      back: "‹ Back",
       refresh: "Refresh",
-      addRoot: "+ Root",
+      addRoot: "+ Upstream Key",
       newGroup: "+ Group",
       newKey: "+ New Key",
       connected: "Connected",
       disconnected: "Disconnected",
       mockMode: "Mock",
       demoMode: "Demo",
-      noRootTitle: "Create a dedicated `keyhub` root key in Magpie",
-      noRootDesc: "Keep Magpie clean with a single upstream Gateway Key (`keyhub`). Every group and virtual key (`kh_...`) you create lives in the tree below it with hierarchical budgets and zero extra hops outside loopback.",
-      quickCreateRoot: "Create `keyhub` Root Key",
+      noRootTitle: "Configure an upstream Magpie Key",
+      noRootDesc: "Link an existing Magpie Gateway Key or create a dedicated one so KeyHub can forward requests for your project groups and virtual keys.",
+      quickCreateRoot: "Configure Upstream Key",
       bindExistingRoot: "Bind Existing Magpie Key",
       searchKeys: "Filter groups, keys, owners, models…",
       expandAll: "Expand All",
@@ -43,19 +44,20 @@
       secretNotice: "Save this virtual key now — KeyHub stores only its SHA-256 hash and cannot show it again.",
     },
     zh: {
-      navTree: "Key 树",
-      navSettings: "设置",
+      navTree: "Keys",
+      navSettings: "设置 ›",
+      back: "‹ 返回",
       refresh: "刷新",
-      addRoot: "+ 根 Key",
+      addRoot: "+ 上游 Key",
       newGroup: "+ 分组",
       newKey: "+ 新建 Key",
       connected: "已连接",
       disconnected: "未连接",
       mockMode: "Mock",
       demoMode: "Demo",
-      noRootTitle: "在 Magpie 里建一把专属 `keyhub` 根 Key",
-      noRootDesc: "让 Magpie 本身只保留一把干净的上游总 Key（`keyhub`），你的所有项目分组和虚拟 Key（`kh_...`）全挂在这棵树下，支持任意层级共享总预算、永不过期或按 TTL 过期，并通过回环零拷贝流式透传到 Magpie。",
-      quickCreateRoot: "一键创建 `keyhub` 根 Key",
+      noRootTitle: "配置一个上游 Magpie Key",
+      noRootDesc: "新建或绑定任意已有 Magpie Gateway Key 作为转发通道，随后即可按项目分组管理所有虚拟 Key。",
+      quickCreateRoot: "配置上游 Key",
       bindExistingRoot: "绑定已有 Magpie Key",
       searchKeys: "搜索分组、Key、归属人、用途、模型…",
       expandAll: "全部展开",
@@ -88,9 +90,12 @@
   const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
   const params = new URLSearchParams(location.search);
+  const sysLang = String(navigator.language || "en").toLowerCase().startsWith("zh") ? "zh" : "en";
+  const paramLang = params.get("lang");
+  const paramTheme = params.get("theme");
   const state = {
-    lang: params.get("lang")?.startsWith("en") ? "en" : (params.get("lang")?.startsWith("zh") ? "zh" : (safeGet("keyhub_lang") || "zh")),
-    theme: params.get("theme") || safeGet("keyhub_theme") || "dark",
+    lang: paramLang ? (paramLang.toLowerCase().startsWith("zh") ? "zh" : "en") : sysLang,
+    theme: paramTheme === "light" || paramTheme === "dark" ? paramTheme : "",
     tab: params.get("tab") === "settings" ? "settings" : "tree",
     window: "month",
     data: null,
@@ -206,10 +211,15 @@
   }
 
   function applyThemeAndLang() {
-    document.documentElement.setAttribute("data-theme", state.theme);
+    if (state.theme) document.documentElement.setAttribute("data-theme", state.theme);
+    else document.documentElement.removeAttribute("data-theme");
     document.documentElement.lang = state.lang;
-    document.getElementById("btn-lang").textContent = state.lang === "zh" ? "EN" : "中文";
-    document.getElementById("btn-theme").textContent = state.theme === "dark" ? "☀" : "☾";
+    const btnBack = document.getElementById("btn-back");
+    if (btnBack) btnBack.textContent = t("back");
+    const btnSettings = document.getElementById("btn-settings");
+    if (btnSettings) btnSettings.textContent = t("navSettings");
+    const searchInput = document.getElementById("key-search");
+    if (searchInput) searchInput.placeholder = t("searchKeys");
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = t(el.dataset.i18n);
     });
@@ -218,54 +228,69 @@
   function renderChrome() {
     applyThemeAndLang();
     const d = state.data;
+    const inSettings = state.tab === "settings";
+
+    const btnBack = document.getElementById("btn-back");
+    const btnSettings = document.getElementById("btn-settings");
+    const searchEl = document.getElementById("key-search");
+    const daysEl = document.getElementById("days-select");
+    const toggleAllEl = document.getElementById("btn-toggle-all");
+    const newGrpEl = document.getElementById("btn-new-group");
+    const newKeyEl = document.getElementById("btn-quick-create");
+    const summaryEl = document.getElementById("head-summary");
+
+    if (btnBack) btnBack.hidden = !inSettings;
+    if (btnSettings) btnSettings.hidden = inSettings;
+    if (searchEl) searchEl.hidden = inSettings;
+    if (daysEl) daysEl.hidden = inSettings;
+    if (toggleAllEl) toggleAllEl.hidden = inSettings;
+    if (newGrpEl) newGrpEl.hidden = inSettings;
+    if (newKeyEl) newKeyEl.hidden = inSettings;
+
     if (!d) return;
 
-    document.getElementById("badge-keys").textContent = d.keys.length;
-
-    const pill = document.getElementById("conn-pill");
-    const label = document.getElementById("conn-label");
-    pill.classList.remove("ok", "err");
     const modeTag = document.getElementById("mode-tag");
-
     if (state.staticDemo) {
-      pill.classList.add("ok");
-      label.textContent = t("demoMode");
       modeTag.hidden = false;
       modeTag.textContent = "DEMO";
     } else if (d.mock) {
-      pill.classList.add("ok");
-      label.textContent = t("mockMode");
       modeTag.hidden = false;
       modeTag.textContent = "MOCK";
-    } else if (d.connected) {
-      pill.classList.add("ok");
-      label.textContent = t("connected");
-      modeTag.hidden = true;
     } else {
-      pill.classList.add("err");
-      label.textContent = t("disconnected");
       modeTag.hidden = true;
+    }
+
+    if (summaryEl) {
+      if (inSettings) {
+        summaryEl.textContent = state.lang === "zh" ? "设置" : "Settings";
+      } else {
+        const tot = spendOf({ spend: d.spendSummary });
+        const activeKeys = d.keys.filter((k) => !k.off).length;
+        const usageText = tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`;
+        summaryEl.innerHTML = `${d.groups.length} ${state.lang === "zh" ? "分组" : "groups"} · ${activeKeys}/${d.keys.length} Keys · ${esc(usageText)} (${fmtNum(tot.calls)})`;
+      }
+    }
+
+    if (toggleAllEl && !inSettings) {
+      const anyExpanded = d.groups.some((g) => !state.collapsed.has(g.id));
+      toggleAllEl.textContent = anyExpanded ? t("collapseAll") : t("expandAll");
     }
 
     const banner = document.getElementById("banner");
     if (!d.connected && !d.mock && !state.staticDemo) {
       banner.hidden = false;
       banner.className = "banner error";
-      banner.innerHTML = `<span>${esc(d.connectError || "Not connected to Magpie Management API.")}</span>
+      banner.innerHTML = `<span>${esc(d.connectError || "Magpie Admin API unavailable.")}</span>
         <button class="btn sm" id="banner-go-settings">${esc(t("navSettings"))}</button>`;
       document.getElementById("banner-go-settings").onclick = () => switchTab("settings");
     } else if (state.staticDemo) {
       banner.hidden = false;
       banner.className = "banner";
-      banner.innerHTML = `<span>${state.lang === "zh" ? "GitHub Pages 交互 Demo：展示 Magpie 单一 `keyhub` 根 Key + 树形虚拟 Key（数据仅存浏览器内存）。" : "Interactive GitHub Pages Demo — single `keyhub` Magpie root + virtual key tree."}</span>
+      banner.innerHTML = `<span>${state.lang === "zh" ? "GitHub Pages 交互 Demo（数据仅存浏览器内存）" : "Interactive GitHub Pages Demo (in-memory only)"}</span>
         <a class="btn sm primary" href="../" style="text-decoration:none">${state.lang === "zh" ? "安装文档" : "Install Docs"}</a>`;
     } else {
       banner.hidden = true;
     }
-
-    document.querySelectorAll(".nav-item").forEach((b) => {
-      b.classList.toggle("active", b.dataset.tab === state.tab);
-    });
   }
 
   function switchTab(tab) {
@@ -458,38 +483,13 @@
       ? topNodes.join("")
       : `<div class="empty">${state.lang === "zh" ? "暂无分组或虚拟 Key，点击右上角 + 分组 或 + 新建 Key 开始。" : "No groups or virtual keys yet. Click + Group or + New Key to begin."}</div>`;
 
-    const tot = spendOf({ spend: spendSummary });
-    const activeKeys = keys.filter((k) => !k.off).length;
     const unhealthyRoot = roots.find((r) => r.magpieMissing || r.magpieOff || !r.hasSecret);
-    const rootWarn = unhealthyRoot
-      ? ` <span class="row-meta err">· Upstream "${esc(unhealthyRoot.name)}" ${unhealthyRoot.magpieMissing ? "missing" : unhealthyRoot.magpieOff ? "paused" : "no secret"}</span>`
+    const warnHtml = unhealthyRoot
+      ? `<div class="banner error"><span>Upstream "${esc(unhealthyRoot.name)}" ${unhealthyRoot.magpieMissing ? "is missing in Magpie" : unhealthyRoot.magpieOff ? "is paused in Magpie" : "secret is unavailable"}.</span></div>`
       : "";
 
-    root.innerHTML = `
-      <div class="summary-line">
-        <span>Groups <b>${groups.length}</b> · Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)${rootWarn}</span>
-        <div class="toolbar-group">
-          <input id="key-search" class="input sm" style="width:220px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
-          <button class="btn ghost" id="btn-expand-all">${esc(t("expandAll"))}</button>
-          <button class="btn ghost" id="btn-collapse-all">${esc(t("collapseAll"))}</button>
-        </div>
-      </div>
-
-      <div class="list">${listHtml}</div>
-    `;
-
-    document.getElementById("key-search").oninput = (e) => {
-      state.search = e.target.value;
-      renderTree(root);
-    };
-    document.getElementById("btn-expand-all").onclick = () => {
-      state.collapsed.clear();
-      renderTree(root);
-    };
-    document.getElementById("btn-collapse-all").onclick = () => {
-      for (const g of groups) state.collapsed.add(g.id);
-      renderTree(root);
-    };
+    root.innerHTML = `${warnHtml}<div class="list">${listHtml}</div>`;
+    renderChrome();
 
     root.querySelectorAll("[data-toggle-node]").forEach((row) => {
       row.onclick = (e) => {
@@ -945,15 +945,19 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
     return period && cost > 0 ? { period, cost } : null;
   }
 
-  document.querySelectorAll(".nav-item").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
-  document.getElementById("btn-refresh").onclick = loadAll;
-  const btnNewRoot = document.getElementById("btn-new-root");
-  if (btnNewRoot) btnNewRoot.onclick = () => openRootModal(null);
+  document.getElementById("btn-back").onclick = () => switchTab("tree");
+  document.getElementById("btn-settings").onclick = () => switchTab("settings");
+  document.getElementById("key-search").oninput = (e) => { state.search = e.target.value; renderTab(); };
+  document.getElementById("btn-toggle-all").onclick = () => {
+    const groups = state.data?.groups || [];
+    const anyExpanded = groups.some((g) => !state.collapsed.has(g.id));
+    if (anyExpanded) { for (const g of groups) state.collapsed.add(g.id); }
+    else { state.collapsed.clear(); }
+    renderTab();
+  };
   document.getElementById("btn-new-group").onclick = () => openGroupModal(null);
   document.getElementById("btn-quick-create").onclick = () => openKeyModal(null);
-  document.getElementById("days-select").onchange = (e) => { state.window = e.target.value; renderTab(); };
-  document.getElementById("btn-lang").onclick = () => { state.lang = state.lang === "zh" ? "en" : "zh"; safeSet("keyhub_lang", state.lang); renderChrome(); renderTab(); };
-  document.getElementById("btn-theme").onclick = () => { state.theme = state.theme === "dark" ? "light" : "dark"; safeSet("keyhub_theme", state.theme); renderChrome(); };
+  document.getElementById("days-select").onchange = (e) => { state.window = e.target.value; renderChrome(); renderTab(); };
   document.getElementById("modal-close").onclick = closeModal;
   document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
 
