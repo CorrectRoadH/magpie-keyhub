@@ -333,40 +333,18 @@
 
   // ---- MAIN VIEW: VIRTUAL KEY TREE ----
   function renderTree(root) {
-    const { roots, groups, keys, spendSummary } = state.data;
-
-    // First-run onboarding: create/bind the single upstream `keyhub` root key
-    if (roots.length === 0) {
-      root.innerHTML = `
-        <div class="list">
-          <div class="row" style="padding:20px 18px;flex-direction:column;align-items:flex-start;gap:12px">
-            <div>
-              <div class="name" style="font-size:15px">${esc(t("noRootTitle"))}</div>
-              <div class="sub" style="white-space:normal;margin-top:5px;max-width:680px">${esc(t("noRootDesc"))}</div>
-            </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap">
-              <button class="btn primary" id="onboard-create-root">${esc(t("quickCreateRoot"))}</button>
-              <button class="btn" id="onboard-bind-root">${esc(t("bindExistingRoot"))}</button>
-            </div>
-          </div>
-        </div>
-      `;
-      document.getElementById("onboard-create-root").onclick = () => openRootModal(null);
-      document.getElementById("onboard-bind-root").onclick = () => openRootModal(null);
-      return;
-    }
+    const { roots, groups, keys } = state.data;
 
     const q = state.search.trim().toLowerCase();
     const rootById = new Map(roots.map((r) => [r.id, r]));
-    const defaultRoot = roots.find((r) => r.isDefault) || roots[0];
     const keyMatches = (k) => {
       if (!q) return true;
-      const hay = `${k.name} ${k.masked} ${k.owner} ${k.purpose} ${(k.policy?.models || []).join(" ")}`.toLowerCase();
+      const hay = `${k.name} ${k.masked} ${k.owner} ${(k.policy?.models || []).join(" ")}`.toLowerCase();
       return hay.includes(q);
     };
     const groupMatches = (g) => {
       if (!q) return true;
-      return `${g.name} ${g.slug} ${g.description} ${g.owner} ${g.purpose} ${(g.policy?.models || []).join(" ")}`.toLowerCase().includes(q);
+      return `${g.name} ${g.slug} ${g.description} ${g.owner} ${(g.policy?.models || []).join(" ")}`.toLowerCase().includes(q);
     };
 
     const groupsByParent = new Map(); // key: parentGroupId ("" for top-level projects)
@@ -406,9 +384,11 @@
 
     const renderKeyRow = (k, depth, parentGroup) => {
       const expired = k.expiresAt && Date.now() >= Date.parse(k.expiresAt);
-      const pName = String(parentGroup?.name || "").toLowerCase();
+      const keyUp = rootById.get(k.rootId);
+      const grpUp = parentGroup ? rootById.get(parentGroup.rootId) : null;
+      const showVia = keyUp && ((grpUp && keyUp.id !== grpUp.id) || (!parentGroup && roots.length > 1));
       const inlineTags = [
-        k.purpose && k.purpose.toLowerCase() !== pName ? k.purpose : "",
+        showVia ? `via ${keyUp.magpieKeyName || keyUp.name}` : "",
         k.owner || "",
         k.expiresAt && !expired ? `TTL ${fmtRemaining(k.expiresAt)}` : "",
       ].filter(Boolean);
@@ -465,7 +445,6 @@
             ? `${counts.totalKeys} ${counts.totalKeys === 1 ? "Key" : "Keys"}`
             : (state.lang === "zh" ? "空分组" : "empty");
         const extraMeta = [
-          g.purpose && g.purpose.toLowerCase() !== g.name.toLowerCase() ? g.purpose : "",
           g.owner || "",
           viaTag,
         ].filter(Boolean);
@@ -612,36 +591,13 @@
     const d = state.data || {};
     const s = d.settings || {};
     const zh = state.lang === "zh";
-    const cliQuick = `# Create upstream Magpie key
-npx magpie-keyhub root init --name keyhub
-
-# Create a group & issue a virtual key into .env
+    const cliQuick = `# Create a group & issue a virtual key into .env
 npx magpie-keyhub groups create Reader --slug reader --cost-week 100
-npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-env ~/Code/reader/.env`;
+npx magpie-keyhub keys create reader-k3s --group reader --write-env ~/Code/reader/.env`;
 
     openModal(
       zh ? "设置" : "Settings",
       `<div class="form">
-        <div class="settings-sec">
-          <div class="settings-sec-head">
-            <h4>${zh ? "上游 Magpie Key" : "Upstream Magpie Keys"}</h4>
-            <button class="btn ghost" id="btn-settings-add-root">${esc(t("addRoot"))}</button>
-          </div>
-          <div class="list">
-            ${(d.roots || []).map((r) => `<div class="row" style="min-height:42px;padding:7px 12px">
-              ${ICON_KEY}
-              <div class="who">
-                <div class="name-line">
-                  <span class="name" style="font-size:13px">${esc(r.name)}</span>
-                  <span class="key-chip">${esc(r.magpieKeyMasked || r.magpieKeyId)}</span>
-                </div>
-                ${r.description ? `<div class="sub">${esc(r.description)}</div>` : ""}
-              </div>
-              <div class="actions"><button class="btn ghost" data-set-edit-root="${esc(r.id)}">${esc(t("edit"))}</button></div>
-            </div>`).join("") || `<div class="empty" style="padding:16px">${zh ? "尚未配置上游 Key" : "No upstream keys configured."}</div>`}
-          </div>
-        </div>
-
         <div class="settings-sec">
           <div class="settings-sec-head">
             <h4>${zh ? "代理与连接" : "Proxy & Connection"}</h4>
@@ -700,127 +656,105 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
     );
 
     const bodyEl = document.getElementById("modal-body");
-    bodyEl.querySelector("#btn-settings-add-root").onclick = () => openRootModal(null);
-    bodyEl.querySelectorAll("[data-set-edit-root]").forEach((b) => {
-      b.onclick = () => {
-        const r = (d.roots || []).find((x) => x.id === b.dataset.setEditRoot);
-        if (r) openRootModal(r);
-      };
-    });
     bodyEl.querySelector("#btn-copy-cli").onclick = () => copyText(cliQuick);
   }
 
   // ---- MODALS ----
-  function openRootModal(existing) {
-    const isEdit = Boolean(existing);
+  function resolveUpstreamChoices() {
+    const roots = state.data?.roots || [];
     const mKeys = state.data?.magpieKeys || [];
-    openModal(
-      isEdit ? `Edit Root: ${existing.name}` : t("addRoot"),
-      `<div class="form">
-        <div class="field"><label>Root Display Name</label><input class="input" id="r-name" value="${esc(existing?.name || "keyhub")}" placeholder="keyhub"></div>
-        ${
-          !isEdit
-            ? `<div class="field">
-                <label>Upstream Magpie Gateway Key</label>
-                <select class="select" id="r-mk">
-                  <option value="">✨ Create a new dedicated key in Magpie (Recommended)</option>
-                  ${mKeys.map((k) => `<option value="${esc(k.id)}">${esc(k.name)} (${esc(k.masked || k.id)})</option>`).join("")}
-                </select>
-              </div>`
-            : ""
-        }
-        <div class="field"><label>Description</label><input class="input" id="r-desc" value="${esc(existing?.description || "")}" placeholder="Primary Magpie upstream key"></div>
-        <div class="form-row">
-          <div class="field">
-            <label>Root Ceiling Period</label>
-            <select class="select" id="r-period">
-              <option value="">Unlimited</option>
-              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${existing?.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label>Root Ceiling (USD)</label><input class="input" id="r-cost" type="number" step="0.01" value="${esc(existing?.budget?.cost || "")}"></div>
-        </div>
-      </div>`,
-      [
-        { label: t("cancel"), onClick: closeModal },
-        {
-          label: isEdit ? t("save") : t("create"),
-          cls: "primary",
-          onClick: async () => {
-            const payload = {
-              name: document.getElementById("r-name").value.trim(),
-              description: document.getElementById("r-desc").value.trim(),
-              budget: buildBudget(document.getElementById("r-period").value, document.getElementById("r-cost").value),
-            };
-            if (!isEdit) payload.magpieKeyId = document.getElementById("r-mk").value;
-            try {
-              if (isEdit) await api("PUT", `/roots/${encodeURIComponent(existing.id)}`, payload);
-              else await api("POST", "/roots", payload);
-              closeModal();
-              toast(isEdit ? "Root updated" : "Root ready");
-              await loadAll();
-            } catch (e) { toast(e.message, "err"); }
-          },
-        },
-      ],
-    );
+    const byMagpieId = new Map();
+    for (const k of mKeys) {
+      byMagpieId.set(k.id, { id: k.id, name: k.name, masked: k.masked || k.id });
+    }
+    for (const r of roots) {
+      if (r.magpieKeyId && !byMagpieId.has(r.magpieKeyId)) {
+        byMagpieId.set(r.magpieKeyId, { id: r.magpieKeyId, name: r.magpieKeyName || r.name, masked: r.magpieKeyMasked || r.magpieKeyId });
+      }
+    }
+    const defaultRoot = roots.find((r) => r.isDefault) || roots[0];
+    const defaultMagpieKeyId = defaultRoot?.magpieKeyId || mKeys[0]?.id || "__NEW__";
+    return { items: [...byMagpieId.values()], defaultMagpieKeyId, rootById: new Map(roots.map((r) => [r.id, r])) };
+  }
+
+  function renderUpstreamSelectOptions({ items, selectedId, inheritLabel, zh }) {
+    const opts = [];
+    if (inheritLabel) {
+      opts.push(`<option value="" ${!selectedId ? "selected" : ""}>${esc(inheritLabel)}</option>`);
+    }
+    for (const k of items) {
+      opts.push(`<option value="${esc(k.id)}" ${selectedId === k.id ? "selected" : ""}>${esc(k.name)} (${esc(k.masked)})</option>`);
+    }
+    opts.push(`<option value="__NEW__" ${selectedId === "__NEW__" ? "selected" : ""}>${zh ? "+ 在 Magpie 新建上游 Key…" : "+ Create new Magpie key…"}</option>`);
+    return opts.join("");
+  }
+
+  function bindUpstreamNewToggle(selectEl, newWrapEl) {
+    const sync = () => { newWrapEl.hidden = selectEl.value !== "__NEW__"; };
+    selectEl.addEventListener("change", sync);
+    sync();
   }
 
   function openGroupModal(existing, defaults = {}) {
     const isEdit = Boolean(existing);
-    const roots = state.data?.roots || [];
+    const zh = state.lang === "zh";
     const groups = (state.data?.groups || []).filter((g) => !existing || g.id !== existing.id);
     const pol = existing?.policy || {};
     const aliasText = Object.entries(pol.aliases || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+    const { items: upItems, defaultMagpieKeyId, rootById } = resolveUpstreamChoices();
+    const initParentId = existing?.parentGroupId || defaults.parentGroupId || "";
+    const curRoot = rootById.get(existing?.rootId || defaults.rootId);
+    const initUpId = initParentId && !existing ? "" : (curRoot?.magpieKeyId || defaultMagpieKeyId);
+    const periodOpts = [
+      ["", zh ? "无限制" : "Unlimited"],
+      ["day", zh ? "按天 (day)" : "day"],
+      ["week", zh ? "按周 (week)" : "week"],
+      ["month", zh ? "按月 (month)" : "month"],
+      ["total", zh ? "总计 (total)" : "total"],
+    ];
 
     openModal(
-      isEdit ? `Edit Group: ${existing.name}` : t("newGroup"),
+      isEdit ? (zh ? `编辑分组：${existing.name}` : `Edit Group: ${existing.name}`) : t("newGroup"),
       `<div class="form">
         <div class="form-row">
-          <div class="field"><label>Name</label><input class="input" id="g-name" value="${esc(existing?.name || "")}" placeholder="Reader"></div>
-          <div class="field"><label>Slug</label><input class="input" id="g-slug" value="${esc(existing?.slug || "")}" placeholder="reader"></div>
-        </div>
-        ${
-          roots.length > 1
-            ? `<div class="form-row">
-                <div class="field">
-                  <label>Upstream Magpie Key</label>
-                  <select class="select" id="g-root">
-                    ${roots.map((r) => `<option value="${esc(r.id)}" ${(existing?.rootId || defaults.rootId) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
-                  </select>
-                </div>
-                <div class="field">
-                  <label>Parent Group (optional, for nesting)</label>
-                  <select class="select" id="g-parent">
-                    <option value="">Top-level Project</option>
-                    ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
-                  </select>
-                </div>
-              </div>`
-            : `<div class="field">
-                <label>Parent Group (optional, for nesting)</label>
-                <select class="select" id="g-parent">
-                  <option value="">Top-level Project</option>
-                  ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
-                </select>
-              </div>`
-        }
-        <div class="form-row">
-          <div class="field"><label>Owner (person/team, optional)</label><input class="input" id="g-owner" value="${esc(existing?.owner || "")}" placeholder="team-reader"></div>
-          <div class="field"><label>Purpose (prod/dev/eval/ci, optional)</label><input class="input" id="g-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
-        </div>
-        <div class="field"><label>Description</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
-        <div class="field"><label>Allowed Models (Magpie models / routing groups, blank = inherit all)</label><div id="g-models-picker"></div></div>
-        <div class="field"><label>Model Aliases (alias=provider/model per line)</label><textarea class="textarea" id="g-aliases">${esc(aliasText)}</textarea></div>
-        <div class="form-row">
+          <div class="field"><label>${zh ? "分组名称" : "Group Name"}</label><input class="input" id="g-name" value="${esc(existing?.name || "")}" placeholder="Reader"></div>
           <div class="field">
-            <label>Shared Group Budget Period</label>
-            <select class="select" id="g-period">
-              <option value="">Unlimited</option>
-              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${pol.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
+            <label>${zh ? "父分组（可选）" : "Parent Group (optional)"}</label>
+            <select class="select" id="g-parent">
+              <option value="">${zh ? "顶级分组" : "Top-level Group"}</option>
+              ${groups.map((g) => `<option value="${esc(g.id)}" ${initParentId === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
             </select>
           </div>
-          <div class="field"><label>Shared Group Budget (USD)</label><input class="input" id="g-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="100"></div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>${zh ? "上游 Magpie Key" : "Upstream Magpie Key"}</label>
+            <select class="select" id="g-upstream">
+              ${renderUpstreamSelectOptions({
+                items: upItems,
+                selectedId: initUpId,
+                inheritLabel: initParentId ? (zh ? "继承父分组上游 Key" : "Inherit parent group") : "",
+                zh,
+              })}
+            </select>
+          </div>
+          <div class="field"><label>${zh ? "归属人（可选）" : "Owner (optional)"}</label><input class="input" id="g-owner" value="${esc(existing?.owner || "")}" placeholder="${zh ? "团队或个人" : "team / person"}"></div>
+        </div>
+        <div class="field" id="g-new-up-wrap" hidden>
+          <label>${zh ? "新建上游 Magpie Key 名称" : "New Magpie Upstream Key Name"}</label>
+          <input class="input" id="g-new-up-name" value="keyhub" placeholder="keyhub">
+        </div>
+        <div class="field"><label>${zh ? "备注（可选）" : "Description (optional)"}</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
+        <div class="field"><label>${zh ? "允许模型（留空继承全部）" : "Allowed Models (blank = inherit all)"}</label><div id="g-models-picker"></div></div>
+        <div class="field"><label>${zh ? "模型别名（每行 alias=provider/model，可选）" : "Model Aliases (alias=provider/model per line)"}</label><textarea class="textarea" id="g-aliases">${esc(aliasText)}</textarea></div>
+        <div class="form-row">
+          <div class="field">
+            <label>${zh ? "组共享预算周期" : "Shared Group Budget Period"}</label>
+            <select class="select" id="g-period">
+              ${periodOpts.map(([val, lbl]) => `<option value="${val}" ${(pol.budget?.period || "") === val ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field"><label>${zh ? "组共享预算上限 (USD)" : "Shared Group Budget (USD)"}</label><input class="input" id="g-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="100"></div>
         </div>
       </div>`,
       [
@@ -829,13 +763,11 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           label: isEdit ? t("save") : t("create"),
           cls: "primary",
           onClick: async () => {
+            const upVal = document.getElementById("g-upstream").value;
             const payload = {
               name: document.getElementById("g-name").value.trim(),
-              slug: document.getElementById("g-slug").value.trim() || undefined,
-              rootId: document.getElementById("g-root")?.value || existing?.rootId || defaults.rootId || (roots.find((r) => r.isDefault) || roots[0])?.id || "",
               parentGroupId: document.getElementById("g-parent").value,
               owner: document.getElementById("g-owner").value.trim(),
-              purpose: document.getElementById("g-purpose").value.trim(),
               description: document.getElementById("g-desc").value.trim(),
               policy: {
                 models: getGroupModels(),
@@ -843,60 +775,91 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
                 budget: buildBudget(document.getElementById("g-period").value, document.getElementById("g-cost").value),
               },
             };
+            if (upVal) {
+              payload.upstreamMagpieKeyId = upVal;
+              if (upVal === "__NEW__") payload.newUpstreamName = document.getElementById("g-new-up-name").value.trim() || "keyhub";
+            }
             try {
               if (isEdit) await api("PUT", `/groups/${encodeURIComponent(existing.id)}`, payload);
               else await api("POST", "/groups", payload);
               closeModal();
-              toast(isEdit ? "Group updated" : "Group created");
+              toast(isEdit ? (zh ? "分组已更新" : "Group updated") : (zh ? "分组已创建" : "Group created"));
               await loadAll();
             } catch (e) { toast(e.message, "err"); }
           },
         },
       ],
     );
+    bindUpstreamNewToggle(document.getElementById("g-upstream"), document.getElementById("g-new-up-wrap"));
     const getGroupModels = mountModelPicker(document.getElementById("g-models-picker"), pol.models || []);
   }
 
   function openKeyModal(existing, defaults = {}) {
     const isEdit = Boolean(existing);
-    const roots = state.data?.roots || [];
+    const zh = state.lang === "zh";
     const groups = state.data?.groups || [];
     const pol = existing?.policy || {};
+    const { items: upItems, defaultMagpieKeyId, rootById } = resolveUpstreamChoices();
+    const initGroupId = existing?.groupId || defaults.groupId || "";
+    const initGroup = groups.find((g) => g.id === initGroupId);
+    const grpRoot = initGroup ? rootById.get(initGroup.rootId) : null;
+    const curRoot = rootById.get(existing?.rootId || defaults.rootId);
+    const inheritGroupUp = Boolean(initGroup) && (!existing || !existing.rootId || existing.rootId === initGroup.rootId);
+    const initUpId = inheritGroupUp ? "" : (curRoot?.magpieKeyId || defaultMagpieKeyId);
+    const periodOpts = [
+      ["", zh ? "不单独设上限（跟随分组）" : "No key cap (uses group cap)"],
+      ["day", zh ? "按天 (day)" : "day"],
+      ["week", zh ? "按周 (week)" : "week"],
+      ["month", zh ? "按月 (month)" : "month"],
+      ["total", zh ? "总计 (total)" : "total"],
+    ];
 
     openModal(
-      isEdit ? `Edit Key: ${existing.name}` : t("newKey"),
+      isEdit ? (zh ? `编辑 Key：${existing.name}` : `Edit Key: ${existing.name}`) : t("newKey"),
       `<div class="form">
         <div class="form-row">
-          <div class="field"><label>Key / Service Name</label><input class="input" id="k-name" value="${esc(existing?.name || "")}" placeholder="reader-k3s"></div>
+          <div class="field"><label>${zh ? "Key 名称" : "Key Name"}</label><input class="input" id="k-name" value="${esc(existing?.name || "")}" placeholder="reader-k3s"></div>
           <div class="field">
-            <label>Group</label>
+            <label>${zh ? "所属分组" : "Group"}</label>
             <select class="select" id="k-group">
-              <option value="">Directly under Root</option>
-              ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.groupId || defaults.groupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
+              <option value="">${zh ? "无分组（顶级）" : "No group (top-level)"}</option>
+              ${groups.map((g) => `<option value="${esc(g.id)}" ${initGroupId === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
             </select>
           </div>
-        </div>
-        <div class="form-row">
-          <div class="field"><label>Owner (optional)</label><input class="input" id="k-owner" value="${esc(existing?.owner || "")}" placeholder="alice"></div>
-          <div class="field"><label>Purpose (prod/dev/eval/ci/personal)</label><input class="input" id="k-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
         </div>
         <div class="form-row">
           <div class="field">
-            <label>Key Budget Period</label>
-            <select class="select" id="k-period">
-              <option value="">No key cap (uses group cap)</option>
-              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${pol.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
+            <label>${zh ? "上游 Magpie Key" : "Upstream Magpie Key"}</label>
+            <select class="select" id="k-upstream">
+              ${renderUpstreamSelectOptions({
+                items: upItems,
+                selectedId: initUpId,
+                inheritLabel: initGroup
+                  ? (zh ? `继承分组 (${grpRoot?.magpieKeyName || grpRoot?.name || "默认"})` : `Inherit group (${grpRoot?.magpieKeyName || grpRoot?.name || "default"})`)
+                  : "",
+                zh,
+              })}
             </select>
           </div>
-          <div class="field"><label>Key Budget (USD)</label><input class="input" id="k-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="30"></div>
+          <div class="field"><label>${zh ? "归属人（可选）" : "Owner (optional)"}</label><input class="input" id="k-owner" value="${esc(existing?.owner || "")}" placeholder="${zh ? "团队或个人" : "team / person"}"></div>
         </div>
-        <div class="field"><label>Narrow Models (optional, blank = inherit group)</label><div id="k-models-picker"></div></div>
+        <div class="field" id="k-new-up-wrap" hidden>
+          <label>${zh ? "新建上游 Magpie Key 名称" : "New Magpie Upstream Key Name"}</label>
+          <input class="input" id="k-new-up-name" value="keyhub" placeholder="keyhub">
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>${zh ? "预算周期" : "Budget Period"}</label>
+            <select class="select" id="k-period">
+              ${periodOpts.map(([val, lbl]) => `<option value="${val}" ${(pol.budget?.period || "") === val ? "selected" : ""}>${esc(lbl)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field"><label>${zh ? "预算上限 (USD)" : "Budget (USD)"}</label><input class="input" id="k-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="30"></div>
+        </div>
+        <div class="field"><label>${zh ? "限定模型（可选，留空继承分组）" : "Allowed Models (optional, blank = inherit group)"}</label><div id="k-models-picker"></div></div>
         ${
           !isEdit
-            ? `<div class="form-row">
-                <div class="field"><label>Expiration TTL (blank = permanent)</label><input class="input mono" id="k-ttl" placeholder="e.g. 24h, 7d, 30d"></div>
-                <div class="field"><label>Import Custom Secret (optional, leave blank to generate kh_…)</label><input class="input" id="k-secret" type="password" placeholder="Leave blank for fresh kh_ key"></div>
-              </div>`
+            ? `<div class="field"><label>${zh ? "有效期 TTL（留空永久）" : "Expiration TTL (blank = permanent)"}</label><input class="input mono" id="k-ttl" placeholder="${zh ? "例如 24h、7d、30d" : "e.g. 24h, 7d, 30d"}"></div>`
             : ""
         }
       </div>`,
@@ -907,30 +870,31 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           cls: "primary",
           onClick: async () => {
             const groupId = document.getElementById("k-group").value;
-            const grp = groups.find((g) => g.id === groupId);
-            const rootId = grp?.rootId || defaults.rootId || roots[0]?.id || "";
+            const upVal = document.getElementById("k-upstream").value;
             const payload = {
               name: document.getElementById("k-name").value.trim(),
-              rootId,
               groupId,
               owner: document.getElementById("k-owner").value.trim(),
-              purpose: document.getElementById("k-purpose").value.trim(),
               policy: {
                 models: getKeyModels(),
                 budget: buildBudget(document.getElementById("k-period").value, document.getElementById("k-cost").value),
               },
             };
+            if (upVal) {
+              payload.upstreamMagpieKeyId = upVal;
+              if (upVal === "__NEW__") payload.newUpstreamName = document.getElementById("k-new-up-name").value.trim() || "keyhub";
+            } else {
+              payload.rootId = "";
+            }
             if (!isEdit) {
               const ttl = document.getElementById("k-ttl").value.trim();
-              const secret = document.getElementById("k-secret").value.trim();
               if (ttl) payload.ttl = ttl;
-              if (secret) payload.secret = secret;
             }
             try {
               if (isEdit) {
                 await api("PUT", `/keys/${encodeURIComponent(existing.id)}`, payload);
                 closeModal();
-                toast("Key updated");
+                toast(zh ? "Key 已更新" : "Key updated");
                 await loadAll();
               } else {
                 const res = await api("POST", "/keys", payload);
@@ -943,6 +907,25 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
         },
       ],
     );
+
+    const kGroupEl = document.getElementById("k-group");
+    const kUpEl = document.getElementById("k-upstream");
+    const kNewWrapEl = document.getElementById("k-new-up-wrap");
+    kGroupEl.addEventListener("change", () => {
+      const g = groups.find((x) => x.id === kGroupEl.value);
+      const r = g ? rootById.get(g.rootId) : null;
+      const prevVal = kUpEl.value;
+      kUpEl.innerHTML = renderUpstreamSelectOptions({
+        items: upItems,
+        selectedId: g ? "" : (prevVal || defaultMagpieKeyId),
+        inheritLabel: g
+          ? (zh ? `继承分组 (${r?.magpieKeyName || r?.name || "默认"})` : `Inherit group (${r?.magpieKeyName || r?.name || "default"})`)
+          : "",
+        zh,
+      });
+      kNewWrapEl.hidden = kUpEl.value !== "__NEW__";
+    });
+    bindUpstreamNewToggle(kUpEl, kNewWrapEl);
     const getKeyModels = mountModelPicker(document.getElementById("k-models-picker"), pol.models || []);
   }
 

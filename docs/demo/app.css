@@ -747,18 +747,11 @@ tbody tr:hover { background: var(--card-2); }
 }
 .pick-tag button:hover { color: var(--fg); }
 .pick-drop {
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 100%;
-  margin-top: 4px;
-  max-height: 200px;
+  max-height: 176px;
   overflow-y: auto;
-  background: var(--pop-bg);
+  background: var(--card-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);
-  box-shadow: var(--shadow);
-  z-index: 40;
 }
 .pick-opt {
   display: flex;
@@ -767,6 +760,7 @@ tbody tr:hover { background: var(--card-2); }
   gap: 8px;
   width: 100%;
   border: 0;
+  border-bottom: 1px solid var(--line-2);
   background: transparent;
   color: var(--fg);
   font-family: var(--code);
@@ -775,8 +769,9 @@ tbody tr:hover { background: var(--card-2); }
   padding: 6px 10px;
   cursor: pointer;
 }
+.pick-opt:last-child { border-bottom: 0; }
 .pick-opt:hover { background: var(--pill); }
-.pick-opt .pick-kind { font-family: var(--font); font-size: 11px; color: var(--muted); }
+.pick-opt .pick-kind { font-family: var(--font); font-size: 11px; color: var(--muted); flex: none; }
 .check-row { display: flex; align-items: center; gap: 7px; font-size: 12.5px; cursor: pointer; }
 .check-row input { width: auto; }
 

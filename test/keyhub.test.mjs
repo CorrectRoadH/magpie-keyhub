@@ -421,6 +421,17 @@ test("Server end-to-end: auto-discovery, CORS/CSP, Tree CRUD, zero-copy streamin
     const vSecret = keyRes.data.secret;
     assert.ok(vSecret.startsWith("kh_"));
 
+    // 7b. Create Virtual Key directly bound to an existing Magpie Gateway Key (no Settings root pre-registration)
+    const directKeyRes = await api("POST", "/api/keys", {
+      name: "direct-existing-up",
+      upstreamMagpieKeyId: "k_existing",
+    });
+    assert.equal(directKeyRes.status, 201);
+    assert.ok(directKeyRes.data.key.rootId);
+    assert.notEqual(directKeyRes.data.key.rootId, rootId);
+    // Clean up direct test key so spend assertions below stay exact
+    await api("DELETE", `/keys/${encodeURIComponent(directKeyRes.data.key.id)}`);
+
     // 8. Proxy rejects unknown virtual key with 401
     const badProxy = await fetch(`${svc.url}v1/chat/completions`, {
       method: "POST",

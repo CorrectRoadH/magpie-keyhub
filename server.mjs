@@ -423,9 +423,47 @@ export async function startServer(opts = {}) {
           }
         }
 
+        const ensureRootForMagpieKey = async (magpieKeyIdRaw, newNameRaw) => {
+          const mkId = String(magpieKeyIdRaw || "").trim();
+          if (!mkId) return "";
+          if (mkId === "__NEW__") {
+            const name = String(newNameRaw || "keyhub").trim() || "keyhub";
+            const client = getClient();
+            const added = await client.addKey({ name });
+            const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
+            if (!created) throw new MagpieError("Magpie did not return created upstream key", 500);
+            if (added.secret) memoryRootSecrets.set(created.id, added.secret);
+            const root = treeStore.upsertRoot({
+              name: created.name,
+              magpieKeyId: created.id,
+              magpieKeyName: created.name,
+              magpieKeyMasked: created.masked || "",
+              isDefault: treeStore.listRoots().length === 0,
+            });
+            return root.id;
+          }
+          const existingRoot = treeStore.listRoots().find((r) => r.magpieKeyId === mkId);
+          if (existingRoot) return existingRoot.id;
+          const client = getClient();
+          const { keys = [] } = await client.listKeys();
+          const mk = keys.find((k) => k.id === mkId);
+          if (!mk) throw new MagpieError(`Magpie key "${mkId}" not found`, 404);
+          const root = treeStore.upsertRoot({
+            name: mk.name,
+            magpieKeyId: mk.id,
+            magpieKeyName: mk.name,
+            magpieKeyMasked: mk.masked || "",
+            isDefault: treeStore.listRoots().length === 0,
+          });
+          return root.id;
+        };
+
         // ---- Groups ----
         if (method === "POST" && pathname === "/api/groups") {
           const body = await readBody(req);
+          if (body.upstreamMagpieKeyId) {
+            body.rootId = await ensureRootForMagpieKey(body.upstreamMagpieKeyId, body.newUpstreamName);
+          }
           return sendJson(res, 201, { group: treeStore.createGroup(body) });
         }
 
@@ -434,6 +472,9 @@ export async function startServer(opts = {}) {
           const gid = decodeURIComponent(grpMatch[1]);
           if (method === "PUT") {
             const body = await readBody(req);
+            if (body.upstreamMagpieKeyId) {
+              body.rootId = await ensureRootForMagpieKey(body.upstreamMagpieKeyId, body.newUpstreamName);
+            }
             return sendJson(res, 200, { group: treeStore.updateGroup(gid, body) });
           }
           if (method === "DELETE") {
@@ -444,6 +485,9 @@ export async function startServer(opts = {}) {
         // ---- Virtual Keys ----
         if (method === "POST" && pathname === "/api/keys") {
           const body = await readBody(req);
+          if (body.upstreamMagpieKeyId) {
+            body.rootId = await ensureRootForMagpieKey(body.upstreamMagpieKeyId, body.newUpstreamName);
+          }
           const created = treeStore.createKey(body);
           return sendJson(res, 201, created);
         }
@@ -453,6 +497,9 @@ export async function startServer(opts = {}) {
           const kid = decodeURIComponent(keyMatch[1]);
           if (method === "PUT") {
             const body = await readBody(req);
+            if (body.upstreamMagpieKeyId) {
+              body.rootId = await ensureRootForMagpieKey(body.upstreamMagpieKeyId, body.newUpstreamName);
+            }
             return sendJson(res, 200, { key: treeStore.updateKey(kid, body) });
           }
           if (method === "DELETE") {
