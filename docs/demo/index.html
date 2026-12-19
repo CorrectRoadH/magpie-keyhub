@@ -30,12 +30,14 @@
 
         <div class="head-right">
           <select id="days-select" class="select sm" aria-label="Spend window">
-            <option value="1">Today</option>
-            <option value="30" selected>Month</option>
-            <option value="0">Total</option>
+            <option value="today">Today</option>
+            <option value="week">Week</option>
+            <option value="month" selected>Month</option>
+            <option value="total">Total</option>
           </select>
           <button class="btn sm" id="btn-refresh" data-i18n="refresh">刷新</button>
-          <button class="btn sm" id="btn-new-project" data-i18n="newProject">+ 项目组</button>
+          <button class="btn sm" id="btn-new-root" data-i18n="addRoot">+ 根 Key</button>
+          <button class="btn sm" id="btn-new-group" data-i18n="newGroup">+ 分组</button>
           <button class="btn primary sm" id="btn-quick-create" data-i18n="newKey">+ 新建 Key</button>
           <button class="icon-btn" id="btn-lang" title="Switch language">EN</button>
           <button class="icon-btn" id="btn-theme" title="Toggle theme">☀</button>

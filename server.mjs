@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// magpie-keyhub — Zero-dependency AxonHub-style Project, API Key Group, Native Issuer & Usage Console for Magpie.
+// magpie-keyhub v0.2 — Upstream Magpie Root Key -> Hierarchical Virtual Key Tree + Zero-Copy Loopback Proxy.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
@@ -8,7 +8,6 @@ import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_PORT,
-  IssuerSecretStore,
   SettingsStore,
   discoverMagpieAdminKey,
   discoverMagpieKeySecret,
@@ -16,15 +15,10 @@ import {
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
 } from "./lib/config.mjs";
+import { LedgerStore } from "./lib/ledger.mjs";
 import { MagpieClient, MagpieError } from "./lib/magpie-client.mjs";
-import { createMockBackend } from "./lib/mock-data.mjs";
-import {
-  ProjectStore,
-  applyPolicyToKey,
-  resolveKeyProject,
-  syncProjectPolicy,
-} from "./lib/projects.mjs";
-import { UsageReader, summarizeUsage } from "./lib/usage.mjs";
+import { handleInferenceProxy, isInferencePath } from "./lib/proxy.mjs";
+import { TreeStore, sanitizeKey } from "./lib/tree.mjs";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_DIR = path.join(ROOT, "static");
@@ -39,6 +33,11 @@ const MIME_TYPES = {
   ".png": "image/png",
   ".ico": "image/x-icon",
 };
+
+function isLoopbackAddr(addr) {
+  const a = String(addr || "");
+  return a === "127.0.0.1" || a === "::1" || a === "::ffff:127.0.0.1";
+}
 
 function readBody(req, maxBytes = 1024 * 1024) {
   return new Promise((resolve, reject) => {
@@ -55,10 +54,7 @@ function readBody(req, maxBytes = 1024 * 1024) {
     });
     req.on("end", () => {
       const text = Buffer.concat(chunks).toString("utf8").trim();
-      if (!text) {
-        resolve({});
-        return;
-      }
+      if (!text) return resolve({});
       try {
         resolve(JSON.parse(text));
       } catch {
@@ -95,15 +91,7 @@ function sendJson(res, status, data, req) {
 
 function sendError(res, err, req) {
   const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
-  sendJson(
-    res,
-    status,
-    {
-      error: err?.message || "Internal server error",
-      status,
-    },
-    req || res._keyhubReq,
-  );
+  sendJson(res, status, { error: err?.message || "Internal server error", status }, req || res._keyhubReq);
 }
 
 function securityHeaders(isHtml = false) {
@@ -112,7 +100,6 @@ function securityHeaders(isHtml = false) {
     "Referrer-Policy": "no-referrer",
   };
   if (isHtml) {
-    // Allow embedding inside Magpie Desktop (wails://localhost on macOS/Linux) & magpie web proxy.
     headers["Content-Security-Policy"] =
       "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors * wails:";
   }
@@ -120,7 +107,8 @@ function securityHeaders(isHtml = false) {
 }
 
 export async function startServer(opts = {}) {
-  const host = opts.host || process.env.HOST || "127.0.0.1";
+  const listenLan = Boolean(opts.listenLan || process.env.KEYHUB_LISTEN_LAN === "1");
+  const host = opts.host || process.env.HOST || (listenLan ? "0.0.0.0" : "127.0.0.1");
   const port = opts.port !== undefined ? Number(opts.port) : Number(process.env.PORT || DEFAULT_PORT);
   const mockMode = Boolean(opts.mock || process.env.KEYHUB_MOCK === "1");
   const configDir = resolveMagpieConfigDir(opts.configDir, ROOT);
@@ -131,158 +119,163 @@ export async function startServer(opts = {}) {
     adminKey: opts.adminKey || process.env.MAGPIE_ADMIN_KEY || "",
     publicUrl: opts.publicUrl || process.env.KEYHUB_PUBLIC_URL || process.env.MAGPIE_PUBLIC_URL || "",
   });
-  const projectStore = new ProjectStore(configDir);
-  const issuerSecrets = new IssuerSecretStore(configDir);
-  const usageReader = new UsageReader(configDir, { usageFile: opts.usageFile });
+
+  const treeStore = new TreeStore(configDir);
+  const ledger = new LedgerStore(configDir);
+
+  // Seed mock tree if running --mock with empty store
+  if (mockMode && treeStore.listRoots().length === 0) {
+    const r = treeStore.upsertRoot({
+      name: "keyhub",
+      magpieKeyId: "mock_root_keyhub",
+      magpieKeyName: "keyhub",
+      magpieKeyMasked: "sk-magp...root",
+      description: "Dedicated Magpie upstream root key for all KeyHub virtual keys",
+      budget: { period: "month", cost: 500 },
+      isDefault: true,
+    });
+    const gReader = treeStore.createGroup({
+      rootId: r.id,
+      name: "Reader",
+      slug: "reader",
+      description: "Reader production, dev & eval keys",
+      color: "#3b82f6",
+      owner: "team-reader",
+      policy: { models: ["codex/gpt-6.3-astra", "google-vertex/gemini-embedding-001"], budget: { period: "week", cost: 100 } },
+    });
+    const gEval = treeStore.createGroup({
+      rootId: r.id,
+      name: "Eval & Sandboxes",
+      slug: "eval",
+      description: "Shared weekly cap for benchmark runners and cloud sandboxes",
+      color: "#8b5cf6",
+      purpose: "eval",
+      policy: { models: ["codex/gpt-6.3-astra", "codex/gpt-6-luna"], budget: { period: "week", cost: 80 } },
+    });
+    const k1 = treeStore.createKey({ groupId: gReader.id, name: "reader-k3s", purpose: "prod", policy: { budget: { period: "week", cost: 60 } } });
+    const k2 = treeStore.createKey({ groupId: gReader.id, name: "reader-eval", purpose: "eval", ttl: "7d", policy: { budget: { period: "week", cost: 20 } } });
+    const k3 = treeStore.createKey({ groupId: gEval.id, name: "niceeval-run", purpose: "eval", ttl: "24h", policy: { budget: { period: "day", cost: 15 } } });
+    ledger.append({ keyId: k1.key.id, keyName: k1.key.name, rootId: r.id, groupIds: [gReader.id], groupPath: "reader", purpose: "prod", model: "codex/gpt-6.3-astra", input: 42000, output: 12000, cacheRead: 180000, cost: 18.4, ms: 1820, status: 200 });
+    ledger.append({ keyId: k2.key.id, keyName: k2.key.name, rootId: r.id, groupIds: [gReader.id], groupPath: "reader", purpose: "eval", model: "codex/gpt-6.3-astra", input: 16000, output: 4800, cacheRead: 60000, cost: 6.2, ms: 1410, status: 200 });
+    ledger.append({ keyId: k3.key.id, keyName: k3.key.name, rootId: r.id, groupIds: [gEval.id], groupPath: "eval", purpose: "eval", model: "codex/gpt-6.3-astra", input: 21000, output: 5400, cacheRead: 95000, cost: 9.8, ms: 2100, status: 200 });
+  }
+
+  const pageToken = opts.token || process.env.KEYHUB_TOKEN || crypto.randomBytes(24).toString("hex");
 
   const resolveAdminAuth = () => {
     const s = settingsStore.read();
-    if (s.adminKey) {
-      return { secret: s.adminKey, source: "settings", name: "Configured Key" };
-    }
+    if (s.adminKey) return { secret: s.adminKey, source: "settings", name: "Configured Key" };
     const auto = discoverMagpieAdminKey(configDir);
-    if (auto) {
-      return { secret: auto.secret, source: "magpie-caller-keys", name: auto.name };
-    }
+    if (auto) return { secret: auto.secret, source: "magpie-caller-keys", name: auto.name };
     return { secret: "", source: "none", name: "" };
   };
 
-  const resolveIssuerSecret = (keyId) => {
-    return discoverMagpieKeySecret(configDir, keyId) || issuerSecrets.get(keyId);
+  const resolveUpstreamUrl = () => {
+    const s = settingsStore.read();
+    return s.gatewayUrl || candidates[0] || "http://127.0.0.1:3425";
   };
-
-  const mock = mockMode ? createMockBackend() : null;
-  if (mock && projectStore.list().length === 0) {
-    for (const p of mock.defaultProjects) {
-      try {
-        projectStore.create(p);
-      } catch {
-        // ignore if already exists
-      }
-    }
-  }
-
-  // Per-run auth token injected into HTML & verified on /api/*
-  const pageToken = opts.token || process.env.KEYHUB_TOKEN || crypto.randomBytes(24).toString("hex");
 
   const getClient = () => {
-    if (mock) return mock.client;
-    const s = settingsStore.read();
+    if (mockMode) {
+      return {
+        async listKeys() {
+          return {
+            keys: [{ id: "mock_root_keyhub", name: "keyhub", masked: "sk-magp...root", off: false }],
+          };
+        },
+        async listModels() {
+          return { models: ["codex/gpt-6.3-astra", "codex/gpt-6-luna", "google-vertex/gemini-embedding-001"] };
+        },
+        async addKey({ name }) {
+          const id = "mock_" + crypto.randomBytes(4).toString("hex");
+          return { keys: [{ id, name, masked: "sk-magp...mock", off: false }], secret: "sk-magpie-mock-" + id };
+        },
+      };
+    }
     const auth = resolveAdminAuth();
-    return new MagpieClient({
-      baseUrl: s.gatewayUrl || candidates[0] || "http://127.0.0.1:3425",
-      adminKey: auth.secret,
-    });
+    return new MagpieClient({ baseUrl: resolveUpstreamUrl(), adminKey: auth.secret });
   };
 
-  const getUsageRecords = (days = 7, fresh = false) =>
-    mock ? mock.readUsageRecords() : usageReader.readRecords({ days, fresh });
+  // Optional in-memory cache of root secrets created in this run (fallback if caller-keys.json isn't local)
+  const memoryRootSecrets = new Map();
+  const resolveRootSecret = (root) => {
+    if (!root) return "";
+    if (mockMode) return "sk-magpie-mock-root";
+    return discoverMagpieKeySecret(configDir, root.magpieKeyId) || memoryRootSecrets.get(root.magpieKeyId) || "";
+  };
 
   const loadSnapshot = async () => {
-    const projects = projectStore.list();
-    const savedSecretIds = new Set(issuerSecrets.listIds());
-    const client = getClient();
+    const tree = treeStore.load();
+    const stats = ledger.summarizeTree();
     const settings = settingsStore.read();
+    const auth = resolveAdminAuth();
+    const client = getClient();
 
-    let keysResp = { keys: [], accountNames: {}, accountGroups: [] };
+    let magpieKeys = [];
     let models = [];
-    let routingGroups = [];
-    let connected = false;
+    let connected = mockMode;
     let connectError = "";
 
     try {
-      const [kRes, mRes, rgRes] = await Promise.allSettled([
-        client.listKeys(),
-        client.listModels(),
-        client.listRoutingGroups(),
-      ]);
+      const [kRes, mRes] = await Promise.allSettled([client.listKeys(), client.listModels()]);
       if (kRes.status === "fulfilled") {
-        keysResp = kRes.value;
+        magpieKeys = (kRes.value?.keys || []).filter((k) => !k.readOnly && !k.browser && !k.admin);
         connected = true;
       } else {
         throw kRes.reason;
       }
       if (mRes.status === "fulfilled") models = extractModelNames(mRes.value);
-      if (rgRes.status === "fulfilled") {
-        const rg = rgRes.value;
-        routingGroups = Array.isArray(rg?.groups) ? rg.groups : Array.isArray(rg) ? rg : [];
-      }
     } catch (err) {
       connectError = err.message || "Unable to connect to Magpie Management API";
     }
 
-    const rawKeys = Array.isArray(keysResp?.keys) ? keysResp.keys : [];
-    const enrichedKeys = rawKeys.map((k) => {
-      const proj = resolveKeyProject(k, projects);
+    const magpieById = new Map(magpieKeys.map((k) => [k.id, k]));
+
+    const roots = tree.roots.map((r) => {
+      const mk = magpieById.get(r.magpieKeyId);
+      const ls = stats.byRoot.get(r.id) || emptySpend();
       return {
-        ...k,
-        projectId: proj?.id || "",
-        projectName: proj?.name || "",
-        projectColor: proj?.color || "",
-        hasStoredIssuerSecret: Boolean(savedSecretIds.has(k.id) || discoverMagpieKeySecret(configDir, k.id)),
+        ...r,
+        magpieKeyName: mk?.name || r.magpieKeyName,
+        magpieKeyMasked: mk?.masked || r.magpieKeyMasked,
+        magpieOff: Boolean(mk?.off),
+        magpieMissing: connected && Boolean(r.magpieKeyId) && !mk,
+        hasSecret: Boolean(resolveRootSecret(r)),
+        magpieSpend: mk?.spend || null,
+        spend: ls,
       };
     });
 
-    const childCountByIssuer = new Map();
-    for (const k of enrichedKeys) {
-      if (k.issuer) {
-        childCountByIssuer.set(k.issuer, (childCountByIssuer.get(k.issuer) || 0) + 1);
-      }
-    }
+    const groups = tree.groups.map((g) => ({
+      ...g,
+      spend: stats.byGroup.get(g.id) || emptySpend(),
+    }));
 
-    const enrichedProjects = projects.map((p) => {
-      const memberKeys = enrichedKeys.filter((k) => k.projectId === p.id);
-      const staticKeys = memberKeys.filter((k) => !k.issuer);
-      const childKeys = memberKeys.filter((k) => Boolean(k.issuer));
-      const activeKeys = memberKeys.filter((k) => !k.off);
-      const issuerKey = p.issuerKeyId ? enrichedKeys.find((k) => k.id === p.issuerKeyId) || null : null;
-      const spend = sumKeySpend(memberKeys);
-      return {
-        ...p,
-        stats: {
-          totalKeys: memberKeys.length,
-          activeKeys: activeKeys.length,
-          staticKeys: staticKeys.length,
-          childKeys: childKeys.length,
-          hasIssuerSecret: Boolean(p.issuerKeyId && (savedSecretIds.has(p.issuerKeyId) || discoverMagpieKeySecret(configDir, p.issuerKeyId))),
-          spend,
-        },
-        issuerKey: issuerKey
-          ? {
-              id: issuerKey.id,
-              name: issuerKey.name,
-              masked: issuerKey.masked,
-              issues: Boolean(issuerKey.issues),
-              off: Boolean(issuerKey.off),
-              limit: issuerKey.limit || null,
-              used: issuerKey.used || null,
-              childCount: childCountByIssuer.get(issuerKey.id) || 0,
-            }
-          : null,
-      };
-    });
+    const keys = tree.keys.map((k) => ({
+      ...sanitizeKey(k),
+      spend: stats.byKey.get(k.id) || emptySpend(),
+    }));
 
-    const auth = resolveAdminAuth();
-    const totalSpend = sumKeySpend(enrichedKeys);
     return {
+      version: 2,
       mock: mockMode,
       connected,
       connectError,
       configDir,
+      listenLan,
       settings: {
         gatewayUrl: settings.gatewayUrl,
-        publicUrl: settings.publicUrl || settings.gatewayUrl,
+        publicUrl: settings.publicUrl || `http://127.0.0.1:${port}`,
         hasAdminKey: Boolean(auth.secret),
         adminKeySource: auth.source,
         adminKeyName: auth.name,
         adminKeyMasked: maskSecret(auth.secret),
       },
-      spendSummary: totalSpend,
-      projects: enrichedProjects,
-      keys: enrichedKeys,
-      accountNames: keysResp?.accountNames || {},
-      accountGroups: keysResp?.accountGroups || [],
-      routingGroups,
+      spendSummary: stats.totals,
+      roots,
+      groups,
+      keys,
+      magpieKeys: magpieKeys.map((k) => ({ id: k.id, name: k.name, masked: k.masked, off: Boolean(k.off) })),
       models,
     };
   };
@@ -294,12 +287,31 @@ export async function startServer(opts = {}) {
       const pathname = url.pathname;
       const method = req.method || "GET";
 
-      // Health endpoint (unauthenticated)
+      // 1. Health endpoint
       if (method === "GET" && pathname === "/health") {
-        return sendJson(res, 200, { ok: true, service: "magpie-keyhub", mock: mockMode });
+        return sendJson(res, 200, { ok: true, service: "magpie-keyhub", version: 2, mock: mockMode });
       }
 
-      // API routes: handle CORS preflight (sandbox allow-scripts uses Origin: null)
+      // 2. Inference proxy (/v1/*, /v1beta/*) — open on configured bind address, strictly authenticated by kh_... virtual key
+      if (isInferencePath(pathname)) {
+        if (method === "OPTIONS") {
+          res.writeHead(204, { ...corsHeaders(req), "Cache-Control": "no-store" });
+          return res.end();
+        }
+        return await handleInferenceProxy(req, res, {
+          treeStore,
+          ledger,
+          resolveUpstream: resolveUpstreamUrl,
+          resolveRootSecret,
+        });
+      }
+
+      // 3. Control-plane & UI routes: loopback-only even when listenLan=true (Magpie Web proxies from 127.0.0.1)
+      if (!isLoopbackAddr(req.socket?.remoteAddress)) {
+        return sendJson(res, 403, { error: "Control plane is loopback-only; use Magpie Web UI or /v1/* for inference" });
+      }
+
+      // 4. Control-plane API (/api/*)
       if (pathname.startsWith("/api/")) {
         if (method === "OPTIONS") {
           res.writeHead(204, { ...corsHeaders(req), "Cache-Control": "no-store" });
@@ -309,304 +321,138 @@ export async function startServer(opts = {}) {
           req.headers["x-keyhub-token"] ||
           (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : "");
         if (provided !== pageToken) {
-          return sendJson(res, 401, { error: "Unauthorized: invalid or missing KeyHub token" }, req);
+          return sendJson(res, 401, { error: "Unauthorized: invalid or missing KeyHub token" });
         }
 
-        // ---- State & Settings (fast path: skips usage.jsonl unless ?includeUsage=1) ----
         if (method === "GET" && pathname === "/api/state") {
-          const snapshot = await loadSnapshot();
-          const includeUsage = url.searchParams.get("includeUsage") === "1";
-          if (!includeUsage) {
-            return sendJson(res, 200, snapshot, req);
-          }
-          const days = parseInt(url.searchParams.get("days") || "7", 10);
-          const effectiveDays = Number.isNaN(days) ? 7 : days;
-          const usage = summarizeUsage(getUsageRecords(effectiveDays, url.searchParams.get("fresh") === "1"), {
-            keys: snapshot.keys,
-            projects: snapshot.projects,
-            days: effectiveDays,
-            limit: 120,
-          });
-          return sendJson(res, 200, { ...snapshot, usage }, req);
-        }
-
-        if (method === "GET" && pathname === "/api/usage") {
-          const snapshot = await loadSnapshot();
-          const days = parseInt(url.searchParams.get("days") || "7", 10);
-          const effectiveDays = Number.isNaN(days) ? 7 : days;
-          const projectId = url.searchParams.get("projectId") || "";
-          const keyId = url.searchParams.get("keyId") || "";
-          const limit = Math.min(500, parseInt(url.searchParams.get("limit") || "150", 10) || 150);
-          const usage = summarizeUsage(getUsageRecords(effectiveDays, url.searchParams.get("fresh") === "1"), {
-            keys: snapshot.keys,
-            projects: snapshot.projects,
-            days: effectiveDays,
-            projectId,
-            keyId,
-            limit,
-          });
-          return sendJson(res, 200, usage, req);
+          return sendJson(res, 200, await loadSnapshot());
         }
 
         if (method === "PUT" && pathname === "/api/settings") {
           const body = await readBody(req);
           const next = settingsStore.update(body);
-          let pingResult = { ok: false, error: "" };
+          let ping = { ok: false, error: "" };
           try {
-            const c = getClient();
-            await c.listKeys();
-            pingResult = { ok: true, error: "" };
+            await getClient().listKeys();
+            ping = { ok: true, error: "" };
           } catch (err) {
-            pingResult = { ok: false, error: err.message };
+            ping = { ok: false, error: err.message };
           }
           const auth = resolveAdminAuth();
           return sendJson(res, 200, {
             settings: {
               gatewayUrl: next.gatewayUrl,
-              publicUrl: next.publicUrl || next.gatewayUrl,
+              publicUrl: next.publicUrl,
               hasAdminKey: Boolean(auth.secret),
               adminKeySource: auth.source,
               adminKeyName: auth.name,
               adminKeyMasked: maskSecret(auth.secret),
             },
-            ping: pingResult,
+            ping,
           });
         }
 
-        // ---- Projects (Key Groups) ----
-        if (method === "GET" && pathname === "/api/projects") {
-          const snapshot = await loadSnapshot();
-          return sendJson(res, 200, { projects: snapshot.projects });
-        }
-
-        if (method === "POST" && pathname === "/api/projects") {
+        // ---- Roots ----
+        if (method === "POST" && pathname === "/api/roots") {
           const body = await readBody(req);
-          const project = projectStore.create(body);
-          return sendJson(res, 201, { project });
+          const client = getClient();
+          let magpieKeyId = String(body.magpieKeyId || "").trim();
+          let magpieKeyName = String(body.name || "keyhub").trim();
+          let magpieKeyMasked = "";
+
+          if (!magpieKeyId) {
+            // Create a dedicated upstream Magpie Gateway Key (e.g. "keyhub")
+            const added = await client.addKey({ name: magpieKeyName });
+            const created = (added.keys || []).find((k) => k.name === magpieKeyName) || (added.keys || []).slice(-1)[0];
+            if (!created) throw new MagpieError("Magpie did not return created root key", 500);
+            magpieKeyId = created.id;
+            magpieKeyName = created.name;
+            magpieKeyMasked = created.masked || "";
+            if (added.secret) memoryRootSecrets.set(magpieKeyId, added.secret);
+          } else {
+            const { keys = [] } = await client.listKeys();
+            const existing = keys.find((k) => k.id === magpieKeyId);
+            if (!existing) throw new MagpieError(`Magpie key "${magpieKeyId}" not found`, 404);
+            magpieKeyName = existing.name;
+            magpieKeyMasked = existing.masked || "";
+          }
+
+          const root = treeStore.upsertRoot({
+            name: body.name || magpieKeyName,
+            magpieKeyId,
+            magpieKeyName,
+            magpieKeyMasked,
+            description: body.description || "",
+            budget: body.budget || null,
+            isDefault: body.isDefault !== false,
+          });
+          return sendJson(res, 201, { root });
         }
 
-        const projMatch = pathname.match(/^\/api\/projects\/([^/]+)$/);
-        if (projMatch) {
-          const pid = decodeURIComponent(projMatch[1]);
+        const rootMatch = pathname.match(/^\/api\/roots\/([^/]+)$/);
+        if (rootMatch) {
+          const rid = decodeURIComponent(rootMatch[1]);
           if (method === "PUT") {
             const body = await readBody(req);
-            const project = projectStore.update(pid, body);
-            return sendJson(res, 200, { project });
+            const root = treeStore.upsertRoot({ id: rid, ...body });
+            return sendJson(res, 200, { root });
           }
           if (method === "DELETE") {
-            const removed = projectStore.remove(pid);
-            return sendJson(res, 200, { removed });
+            return sendJson(res, 200, { removed: treeStore.removeRoot(rid) });
           }
         }
 
-        const projActionMatch = pathname.match(/^\/api\/projects\/([^/]+)\/(sync|toggle|create-issuer)$/);
-        if (projActionMatch && method === "POST") {
-          const pid = decodeURIComponent(projActionMatch[1]);
-          const action = projActionMatch[2];
-          const project = projectStore.get(pid);
-          if (!project) return sendJson(res, 404, { error: `Project "${pid}" not found` });
-
+        // ---- Groups ----
+        if (method === "POST" && pathname === "/api/groups") {
           const body = await readBody(req);
-          const client = getClient();
+          return sendJson(res, 201, { group: treeStore.createGroup(body) });
+        }
 
-          if (action === "sync") {
-            const { keys = [] } = await client.listKeys();
-            const result = await syncProjectPolicy(client, project, keys, {
-              includeLimit: Boolean(body.includeLimit),
-            });
-            return sendJson(res, 200, result);
+        const grpMatch = pathname.match(/^\/api\/groups\/([^/]+)$/);
+        if (grpMatch) {
+          const gid = decodeURIComponent(grpMatch[1]);
+          if (method === "PUT") {
+            const body = await readBody(req);
+            return sendJson(res, 200, { group: treeStore.updateGroup(gid, body) });
           }
-
-          if (action === "toggle") {
-            const enabled = Boolean(body.enabled);
-            const { keys = [] } = await client.listKeys();
-            const members = keys.filter((k) => {
-              if (k.admin || k.readOnly || k.browser) return false;
-              const p = resolveKeyProject(k, [project]);
-              return Boolean(p && p.id === project.id);
-            });
-            const updated = [];
-            for (const k of members) {
-              await client.setKeyEnabled(k.id, enabled);
-              updated.push(k.id);
-            }
-            return sendJson(res, 200, { enabled, updated });
-          }
-
-          if (action === "create-issuer") {
-            const name = String(body.name || `${project.keyPrefix || `${project.slug}/`}issuer`).trim();
-            const added = await client.addKey({ name });
-            const createdKey = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
-            if (!createdKey) throw new MagpieError("Magpie did not return created key", 500);
-            await applyPolicyToKey(client, createdKey.id, body.policy || project.policy, { includeLimit: true });
-            await client.setKeyIssuer(createdKey.id, true);
-            if (added.secret) {
-              issuerSecrets.set(createdKey.id, added.secret);
-            }
-            const updatedProject = projectStore.update(project.id, { issuerKeyId: createdKey.id });
-            return sendJson(res, 201, {
-              project: updatedProject,
-              key: createdKey,
-              secret: added.secret || "",
-            });
+          if (method === "DELETE") {
+            return sendJson(res, 200, { removed: treeStore.removeGroup(gid) });
           }
         }
 
-        // ---- Gateway Keys ----
-        if (method === "GET" && pathname === "/api/keys") {
-          const snapshot = await loadSnapshot();
-          return sendJson(res, 200, { keys: snapshot.keys });
-        }
-
+        // ---- Virtual Keys ----
         if (method === "POST" && pathname === "/api/keys") {
           const body = await readBody(req);
-          const client = getClient();
-          const project = body.projectId ? projectStore.get(body.projectId) : null;
-
-          let name = String(body.name || "").trim();
-          if (!name) return sendJson(res, 400, { error: "Key name is required" });
-          if (project?.keyPrefix && body.autoPrefix !== false && !name.startsWith(project.keyPrefix)) {
-            name = `${project.keyPrefix}${name}`;
-          }
-
-          const added = await client.addKey({
-            name,
-            readOnly: Boolean(body.readOnly),
-            secret: body.secret || undefined,
-          });
-          const createdKey = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
-          if (!createdKey) throw new MagpieError("Magpie did not return created key", 500);
-
-          const effectivePolicy = body.policy || (project ? project.policy : null);
-          if (effectivePolicy && !body.readOnly) {
-            await applyPolicyToKey(client, createdKey.id, effectivePolicy, { includeLimit: true });
-          }
-          if (body.issues) {
-            await client.setKeyIssuer(createdKey.id, true);
-            if (added.secret && body.saveIssuerSecret !== false) {
-              issuerSecrets.set(createdKey.id, added.secret);
-            }
-          }
-          if (project) {
-            projectStore.attachKey(project.id, createdKey.id);
-          }
-
-          const latest = await client.listKeys();
-          const finalKey = (latest.keys || []).find((k) => k.id === createdKey.id) || createdKey;
-          return sendJson(res, 201, {
-            key: finalKey,
-            secret: added.secret || "",
-            projectId: project?.id || "",
-          });
+          const created = treeStore.createKey(body);
+          return sendJson(res, 201, created);
         }
 
         const keyMatch = pathname.match(/^\/api\/keys\/([^/]+)$/);
         if (keyMatch) {
           const kid = decodeURIComponent(keyMatch[1]);
-          const client = getClient();
           if (method === "PUT") {
             const body = await readBody(req);
-            if (body.name !== undefined) await client.renameKey(kid, String(body.name).trim());
-            if (body.models !== undefined) await client.setKeyModels(kid, body.models);
-            if (body.aliases !== undefined) await client.setKeyAliases(kid, body.aliases);
-            if (body.accounts !== undefined) await client.setKeyAccounts(kid, body.accounts);
-            if (body.limit !== undefined) await client.setKeyLimit(kid, body.limit);
-            if (body.maxConcurrency !== undefined) await client.setKeyConcurrency(kid, body.maxConcurrency);
-            if (body.maxSessions !== undefined) await client.setKeySessions(kid, body.maxSessions);
-            if (body.serviceTier !== undefined) await client.setKeyTier(kid, body.serviceTier);
-            if (body.issues !== undefined) await client.setKeyIssuer(kid, body.issues);
-            if (body.enabled !== undefined) await client.setKeyEnabled(kid, body.enabled);
-            if (body.projectId !== undefined) {
-              if (body.projectId) projectStore.attachKey(body.projectId, kid);
-              else projectStore.detachKey(kid);
-            }
-            const latest = await client.listKeys();
-            return sendJson(res, 200, { key: (latest.keys || []).find((k) => k.id === kid) || null });
+            return sendJson(res, 200, { key: treeStore.updateKey(kid, body) });
           }
           if (method === "DELETE") {
-            await client.removeKey(kid);
-            projectStore.detachKey(kid);
-            issuerSecrets.remove(kid);
-            return sendJson(res, 200, { removed: kid });
+            return sendJson(res, 200, { removed: treeStore.removeKey(kid) });
           }
         }
 
-        const keyActionMatch = pathname.match(/^\/api\/keys\/([^/]+)\/(rotate|reset-limit|issuer-secret|issue)$/);
-        if (keyActionMatch && method === "POST") {
-          const kid = decodeURIComponent(keyActionMatch[1]);
-          const action = keyActionMatch[2];
+        const rotMatch = pathname.match(/^\/api\/keys\/([^/]+)\/rotate$/);
+        if (rotMatch && method === "POST") {
+          const kid = decodeURIComponent(rotMatch[1]);
           const body = await readBody(req);
-          const client = getClient();
-
-          if (action === "rotate") {
-            const resData = await client.rotateKey(kid, body.secret || undefined);
-            if (resData.secret && issuerSecrets.get(kid)) {
-              issuerSecrets.set(kid, resData.secret);
-            }
-            return sendJson(res, 200, { secret: resData.secret || "" });
-          }
-
-          if (action === "reset-limit") {
-            await client.resetKeyLimit(kid);
-            return sendJson(res, 200, { ok: true });
-          }
-
-          if (action === "issuer-secret") {
-            issuerSecrets.set(kid, body.secret || "");
-            return sendJson(res, 200, { saved: Boolean(body.secret) });
-          }
-
-          if (action === "issue") {
-            const parentSecret = String(body.parentSecret || "").trim() || resolveIssuerSecret(kid);
-            if (!parentSecret && !mockMode) {
-              return sendJson(
-                res,
-                400,
-                {
-                  error:
-                    "Issuer parent secret is required. Save the parent secret in KeyHub or pass parentSecret in the request.",
-                },
-                req,
-              );
-            }
-            const issued = await client.issueChildKey(parentSecret, {
-              name: body.name || "",
-              ttl: body.ttl || "24h",
-              models: body.models,
-              accounts: body.accounts,
-              cost: body.cost,
-              tokens: body.tokens,
-              readOnly: body.readOnly,
-              issuerId: kid,
-            });
-            return sendJson(res, 201, { issued });
-          }
-        }
-
-        // ---- Account Groups ----
-        if (method === "POST" && pathname === "/api/account-groups") {
-          const body = await readBody(req);
-          const client = getClient();
-          const data = await client.saveAccountGroup(body);
-          return sendJson(res, 200, data);
-        }
-
-        const agMatch = pathname.match(/^\/api\/account-groups\/([^/]+)$/);
-        if (agMatch && method === "DELETE") {
-          const id = decodeURIComponent(agMatch[1]);
-          const client = getClient();
-          const data = await client.removeAccountGroup(id);
-          return sendJson(res, 200, data);
+          return sendJson(res, 200, treeStore.rotateKey(kid, body.secret));
         }
 
         return sendJson(res, 404, { error: `Unknown API route: ${method} ${pathname}` });
       }
 
-      // ---- Static UI serving ----
+      // 5. Static UI serving
       if (method !== "GET" && method !== "HEAD") {
         return sendJson(res, 405, { error: "Method not allowed" });
       }
-
       const relPath = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
       const filePath = path.resolve(STATIC_DIR, relPath);
       if (!filePath.startsWith(STATIC_DIR + path.sep) && filePath !== STATIC_DIR) {
@@ -652,52 +498,30 @@ export async function startServer(opts = {}) {
 
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
-
   const service = {
     server,
     host,
     port: actualPort,
     token: pageToken,
-    url: `http://${host}:${actualPort}/`,
-    close: () =>
-      new Promise((resolve) => {
-        server.close(() => resolve());
-      }),
+    url: `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${actualPort}/`,
+    close: () => new Promise((resolve) => server.close(() => resolve())),
   };
-
-  if (opts.returnServer) return service;
-  return actualPort;
+  return opts.returnServer ? service : actualPort;
 }
 
-function sumKeySpend(keys) {
-  const out = {
+function emptySpend() {
+  return {
     today: { calls: 0, tokens: 0, cost: 0 },
+    week: { calls: 0, tokens: 0, cost: 0 },
     month: { calls: 0, tokens: 0, cost: 0 },
     total: { calls: 0, tokens: 0, cost: 0 },
   };
-  for (const k of keys || []) {
-    const sp = k?.spend;
-    if (!sp) continue;
-    for (const bucket of ["today", "month", "total"]) {
-      const b = sp[bucket];
-      if (!b) continue;
-      out[bucket].calls += Number(b.calls) || 0;
-      out[bucket].tokens += Number(b.tokens) || 0;
-      out[bucket].cost += Number(b.cost) || 0;
-    }
-  }
-  for (const bucket of ["today", "month", "total"]) {
-    out[bucket].cost = Number(out[bucket].cost.toFixed(6));
-  }
-  return out;
 }
 
 function extractModelNames(resp) {
   if (!resp) return [];
   if (Array.isArray(resp.models)) {
-    return resp.models
-      .map((m) => (typeof m === "string" ? m : m?.id || m?.name || ""))
-      .filter(Boolean);
+    return resp.models.map((m) => (typeof m === "string" ? m : m?.id || m?.name || "")).filter(Boolean);
   }
   if (Array.isArray(resp.providers)) {
     const out = [];
@@ -717,11 +541,12 @@ function extractModelNames(resp) {
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const args = process.argv.slice(2);
   const mock = args.includes("--mock");
+  const listenLan = args.includes("--lan");
   const portIdx = args.indexOf("--port");
   const port = portIdx >= 0 ? Number(args[portIdx + 1]) : undefined;
-  startServer({ mock, port, returnServer: true })
+  startServer({ mock, listenLan, port, returnServer: true })
     .then((svc) => {
-      console.log(`[magpie-keyhub] listening on ${svc.url}${mock ? " (mock mode)" : ""}`);
+      console.log(`[magpie-keyhub] listening on ${svc.url}${mock ? " (mock)" : ""}${listenLan ? " (LAN /v1 proxy enabled)" : ""}`);
     })
     .catch((err) => {
       console.error(`[magpie-keyhub] failed to start:`, err);

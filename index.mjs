@@ -25,6 +25,7 @@ const plugin = {
         .then((m) =>
           m.startServer({
             port,
+            listenLan: Boolean(options?.listenLan),
             gateway: options?.gateway,
             adminKey: options?.adminKey,
             publicUrl: options?.publicUrl,

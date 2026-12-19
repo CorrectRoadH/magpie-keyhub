@@ -70,6 +70,7 @@
     "permissions": [],
     "options": {
       "port": 3517,
+      "listenLan": false,
       "gateway": "",
       "adminKey": "",
       "publicUrl": ""

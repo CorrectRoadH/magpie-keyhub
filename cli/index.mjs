@@ -1,30 +1,21 @@
 #!/usr/bin/env node
 /**
- * magpie-keyhub CLI — Manage Magpie Projects (Key Groups), API Keys, Native Issuer child keys, and usage.
- * Talks directly to Magpie's Management API (/v1/magpie/admin/*) & Issuer API (/v1/magpie/keys),
- * sharing the exact same <magpie-config-dir>/keyhub/ store as the Magpie Page Plugin.
+ * magpie-keyhub CLI (v0.2) — Manage Upstream Magpie Root Key(s), Virtual Key Tree, and Groups.
  */
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  IssuerSecretStore,
   SettingsStore,
   discoverMagpieAdminKey,
-  discoverMagpieKeySecret,
   maskSecret,
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
 } from "../lib/config.mjs";
+import { LedgerStore } from "../lib/ledger.mjs";
 import { MagpieClient } from "../lib/magpie-client.mjs";
-import {
-  ProjectStore,
-  applyPolicyToKey,
-  resolveKeyProject,
-  syncProjectPolicy,
-} from "../lib/projects.mjs";
-import { UsageReader, summarizeUsage } from "../lib/usage.mjs";
+import { TreeStore } from "../lib/tree.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -39,9 +30,8 @@ export function parseArgs(argv) {
     }
     if (a.startsWith("--")) {
       const eq = a.indexOf("=");
-      if (eq > 0) {
-        appendFlag(flags, a.slice(2, eq), a.slice(eq + 1));
-      } else {
+      if (eq > 0) appendFlag(flags, a.slice(2, eq), a.slice(eq + 1));
+      else {
         const k = a.slice(2);
         const next = argv[i + 1];
         if (next !== undefined && !next.startsWith("--")) {
@@ -59,21 +49,13 @@ export function parseArgs(argv) {
 }
 
 function appendFlag(flags, k, v) {
-  if (k in flags) {
-    flags[k] = Array.isArray(flags[k]) ? [...flags[k], v] : [flags[k], v];
-  } else {
-    flags[k] = v;
-  }
+  flags[k] = k in flags ? (Array.isArray(flags[k]) ? [...flags[k], v] : [flags[k], v]) : v;
 }
 
 function flagList(flags, k) {
   const v = flags[k];
   if (v === undefined || v === true) return [];
-  const raw = Array.isArray(v) ? v : [v];
-  return raw
-    .flatMap((x) => String(x).split(","))
-    .map((x) => x.trim())
-    .filter(Boolean);
+  return (Array.isArray(v) ? v : [v]).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
 }
 
 function flagStr(flags, k, fallback = "") {
@@ -87,7 +69,6 @@ export function writeEnvFile(envPath, updates) {
   const existing = fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : "";
   const lines = existing ? existing.split(/\r?\n/) : [];
   const remaining = new Map(Object.entries(updates));
-
   const out = lines.map((line) => {
     const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=/);
     if (m && remaining.has(m[1])) {
@@ -97,38 +78,20 @@ export function writeEnvFile(envPath, updates) {
     }
     return line;
   });
-
   if (out.length > 0 && out[out.length - 1] === "") out.pop();
-  for (const [k, v] of remaining.entries()) {
-    out.push(`${k}=${v}`);
-  }
+  for (const [k, v] of remaining.entries()) out.push(`${k}=${v}`);
   fs.mkdirSync(path.dirname(resolved), { recursive: true });
   fs.writeFileSync(resolved, out.join("\n") + "\n", { mode: 0o600 });
   return resolved;
 }
 
-function parseLimitFlags(flags) {
+function parseBudgetFlags(flags) {
   for (const period of ["day", "week", "month", "total"]) {
     const cost = Number(flagStr(flags, `cost-${period}`, "0"));
     const tokens = Number(flagStr(flags, `tokens-${period}`, "0"));
-    if (cost > 0 || tokens > 0) {
-      return {
-        period,
-        ...(cost > 0 ? { cost } : {}),
-        ...(tokens > 0 ? { tokens } : {}),
-      };
-    }
+    if (cost > 0 || tokens > 0) return { period, ...(cost > 0 ? { cost } : {}), ...(tokens > 0 ? { tokens } : {}) };
   }
   return null;
-}
-
-function parseAliasesFlag(flags) {
-  const out = {};
-  for (const pair of flagList(flags, "alias")) {
-    const idx = pair.indexOf("=");
-    if (idx > 0) out[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim();
-  }
-  return out;
 }
 
 function printTable(headers, rows, out = process.stdout) {
@@ -140,44 +103,38 @@ function printTable(headers, rows, out = process.stdout) {
 }
 
 function printHelp(out = process.stdout) {
-  out.write(`magpie-keyhub — Project (Key Group), API Key & Native Issuer CLI for Magpie
+  out.write(`magpie-keyhub — Virtual Key Tree & Zero-Copy Proxy CLI for Magpie
 
 Usage:
-  magpie-keyhub login --gateway <url> --admin-key <key> [--public-url <url>]
+  magpie-keyhub serve [--port 3517] [--lan] [--mock]
   magpie-keyhub status
-  magpie-keyhub serve [--port 3517] [--mock]
 
-  magpie-keyhub projects list [--json]
-  magpie-keyhub projects create <name> [--slug <slug>] [--prefix <prod/>] [--accounts @pool]
-                                       [--models m1,m2] [--alias a=b] [--cost-week 30]
-  magpie-keyhub projects sync <slug> [--include-limit]
-  magpie-keyhub projects on|off <slug>
-  magpie-keyhub projects delete <slug>
+  magpie-keyhub root init [--name keyhub] [--magpie-key <id>] [--cost-month 500]
+  magpie-keyhub root list
 
-  magpie-keyhub keys list [--project <slug>] [--json]
-  magpie-keyhub keys create <name> [--project <slug>] [--cost-day|week|month|total <usd>]
-                                   [--models m1,m2] [--accounts @pool] [--alias a=b]
-                                   [--issuer] [--write-env <path>] [--env-key OPENAI_API_KEY]
+  magpie-keyhub groups list [--json]
+  magpie-keyhub groups create <name> [--slug <slug>] [--parent <slug>] [--owner <who>] [--purpose <prod|eval>]
+                                     [--models m1,m2] [--cost-day|week|month|total <usd>]
+  magpie-keyhub groups on|off|delete <slug>
+
+  magpie-keyhub keys list [--group <slug>] [--json]
+  magpie-keyhub keys create <name> [--group <slug>] [--owner <who>] [--purpose <prod|eval|ci>]
+                                   [--ttl <24h|7d|30d>] [--models m1,m2] [--cost-day|week|month|total <usd>]
+                                   [--secret <custom>] [--write-env <path>] [--env-key OPENAI_API_KEY]
                                    [--env-url-key OPENAI_BASE_URL] [--print-secret]
   magpie-keyhub keys rotate <id> [--write-env <path>] [--print-secret]
   magpie-keyhub keys on|off|remove <id>
-  magpie-keyhub keys issuer <id> on|off
-  magpie-keyhub keys issue <parent-id> --name <name> --ttl <24h> [--cost <usd>] [--models m1]
-                                       [--parent-secret <key>] [--write-env <path>] [--print-secret]
-
-  magpie-keyhub usage [--days 7] [--project <slug>] [--json]
 
 Global flags:
   --config-dir <dir>   Override Magpie config directory
-  --gateway <url>      Override Magpie gateway URL
-  --admin-key <key>    Override Magpie Admin Key
+  --gateway <url>      Override Magpie loopback URL
+  --admin-key <key>    Override Magpie Admin Key (auto-discovered from caller-keys.json by default)
 `);
 }
 
 export async function runCli(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
   const { positionals, flags } = parseArgs(argv);
   const cmd = positionals[0] || "";
-
   if (!cmd || cmd === "help" || flags.help || flags.h) {
     printHelp(io.stdout);
     return 0;
@@ -188,9 +145,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
   const settingsStore = new SettingsStore(configDir, {
     gatewayUrl: candidates[0],
     adminKey: process.env.MAGPIE_ADMIN_KEY || "",
+    publicUrl: process.env.KEYHUB_PUBLIC_URL || "http://127.0.0.1:3517",
   });
-  const projectStore = new ProjectStore(configDir);
-  const issuerSecrets = new IssuerSecretStore(configDir);
+  const treeStore = new TreeStore(configDir);
+  const ledger = new LedgerStore(configDir);
 
   const makeClient = () => {
     const s = settingsStore.read();
@@ -206,71 +164,85 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     const port = Number(flagStr(flags, "port", "3517")) || 3517;
     const svc = await startServer({
       port,
+      listenLan: Boolean(flags.lan),
       mock: Boolean(flags.mock),
       configDir,
       gateway: flagStr(flags, "gateway") || undefined,
       adminKey: flagStr(flags, "admin-key") || undefined,
       returnServer: true,
     });
-    io.stdout.write(`magpie-keyhub listening on ${svc.url}${flags.mock ? " (mock)" : ""}\n`);
-    return 0;
-  }
-
-  if (cmd === "login") {
-    const gatewayUrl = flagStr(flags, "gateway");
-    const adminKey = flagStr(flags, "admin-key");
-    const publicUrl = flagStr(flags, "public-url");
-    if (!gatewayUrl && !adminKey && !publicUrl) {
-      throw new Error("Provide at least one of --gateway, --admin-key, or --public-url");
-    }
-    const next = settingsStore.update({
-      ...(gatewayUrl ? { gatewayUrl } : {}),
-      ...(adminKey ? { adminKey } : {}),
-      ...(publicUrl ? { publicUrl } : {}),
-    });
-    io.stdout.write(`Saved settings to ${settingsStore.filePath}\n`);
-    io.stdout.write(`Gateway: ${next.gatewayUrl}\nAdmin Key: ${maskSecret(next.adminKey) || "(unset)"}\n`);
+    io.stdout.write(`magpie-keyhub listening on ${svc.url}${flags.lan ? " (LAN /v1 proxy)" : ""}\n`);
     return 0;
   }
 
   if (cmd === "status") {
-    const s = settingsStore.read();
-    const client = makeClient();
-    let magpieOk = false;
-    let keyCount = 0;
-    let errMsg = "";
-    try {
-      const resp = await client.listKeys();
-      magpieOk = true;
-      keyCount = (resp.keys || []).length;
-    } catch (e) {
-      errMsg = e.message;
-    }
-    io.stdout.write(`Config dir: ${configDir}\n`);
-    io.stdout.write(`Gateway:    ${client.baseUrl}\n`);
-    io.stdout.write(`Admin key:  ${maskSecret(s.adminKey) || "(unset)"}\n`);
-    io.stdout.write(`Magpie API: ${magpieOk ? `OK (${keyCount} keys)` : `FAIL (${errMsg})`}\n`);
-    io.stdout.write(`Projects:   ${projectStore.list().length}\n`);
-    return magpieOk ? 0 : 1;
+    const tree = treeStore.load();
+    const stats = ledger.summarizeTree();
+    io.stdout.write(`Config dir:   ${configDir}\n`);
+    io.stdout.write(`Roots:        ${tree.roots.length}\n`);
+    io.stdout.write(`Groups:       ${tree.groups.length}\n`);
+    io.stdout.write(`Virtual keys: ${tree.keys.length}\n`);
+    io.stdout.write(`Month ledger: ${stats.totals.month.calls} calls, ${stats.totals.month.tokens} tokens\n`);
+    return 0;
   }
 
-  if (cmd === "projects" || cmd === "project" || cmd === "group") {
+  if (cmd === "root" || cmd === "roots") {
     const sub = positionals[1] || "list";
     if (sub === "list") {
-      const projects = projectStore.list();
-      if (flags.json) {
-        io.stdout.write(JSON.stringify(projects, null, 2) + "\n");
-        return 0;
-      }
+      const roots = treeStore.listRoots();
       printTable(
-        ["SLUG", "NAME", "PREFIX", "ACCOUNTS", "LIMIT", "ISSUER"],
-        projects.map((p) => [
-          p.slug,
-          p.name,
-          p.keyPrefix || "-",
-          (p.policy?.accounts || []).join(",") || "*",
-          p.policy?.limit ? `$${p.policy.limit.cost || 0}/${p.policy.limit.period}` : "-",
-          p.issuerKeyId || "-",
+        ["ID", "NAME", "MAGPIE KEY", "MASKED", "DEFAULT"],
+        roots.map((r) => [r.id, r.name, r.magpieKeyName, r.magpieKeyMasked || "-", r.isDefault ? "yes" : ""]),
+        io.stdout,
+      );
+      return 0;
+    }
+    if (sub === "init" || sub === "create") {
+      const name = flagStr(flags, "name", "keyhub");
+      const existingId = flagStr(flags, "magpie-key");
+      const client = makeClient();
+      let magpieKeyId = existingId;
+      let magpieKeyName = name;
+      let magpieKeyMasked = "";
+      if (!magpieKeyId) {
+        const added = await client.addKey({ name });
+        const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
+        if (!created) throw new Error("Magpie did not return created root key");
+        magpieKeyId = created.id;
+        magpieKeyName = created.name;
+        magpieKeyMasked = created.masked || "";
+      } else {
+        const { keys = [] } = await client.listKeys();
+        const found = keys.find((k) => k.id === magpieKeyId);
+        if (!found) throw new Error(`Magpie key "${magpieKeyId}" not found`);
+        magpieKeyName = found.name;
+        magpieKeyMasked = found.masked || "";
+      }
+      const root = treeStore.upsertRoot({
+        name,
+        magpieKeyId,
+        magpieKeyName,
+        magpieKeyMasked,
+        budget: parseBudgetFlags(flags),
+        isDefault: true,
+      });
+      io.stdout.write(`Root "${root.name}" ready (${root.id} -> Magpie key ${root.magpieKeyName})\n`);
+      return 0;
+    }
+    throw new Error(`Unknown root subcommand: ${sub}`);
+  }
+
+  if (cmd === "groups" || cmd === "group") {
+    const sub = positionals[1] || "list";
+    if (sub === "list") {
+      const groups = treeStore.listGroups();
+      if (flags.json) { io.stdout.write(JSON.stringify(groups, null, 2) + "\n"); return 0; }
+      printTable(
+        ["SLUG", "NAME", "PARENT", "PURPOSE", "BUDGET", "STATE"],
+        groups.map((g) => [
+          g.slug, g.name, g.parentGroupId || "-", g.purpose || "-",
+          g.policy?.budget ? `$${g.policy.budget.cost || 0}/${g.policy.budget.period}` : "-",
+          g.off ? "paused" : "active",
         ]),
         io.stdout,
       );
@@ -278,259 +250,105 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     }
     if (sub === "create") {
       const name = positionals[2];
-      if (!name) throw new Error("Usage: magpie-keyhub projects create <name> [flags]");
-      const p = projectStore.create({
+      if (!name) throw new Error("Usage: magpie-keyhub groups create <name> [flags]");
+      const g = treeStore.createGroup({
         name,
         slug: flagStr(flags, "slug") || undefined,
+        parentGroupId: flagStr(flags, "parent"),
+        owner: flagStr(flags, "owner"),
+        purpose: flagStr(flags, "purpose"),
         description: flagStr(flags, "description"),
-        keyPrefix: flags.prefix !== undefined ? flagStr(flags, "prefix") : undefined,
-        policy: {
-          accounts: flagList(flags, "accounts"),
-          models: flagList(flags, "models"),
-          aliases: parseAliasesFlag(flags),
-          limit: parseLimitFlags(flags),
-          maxConcurrency: Number(flagStr(flags, "concurrency", "0")) || 0,
-          maxSessions: Number(flagStr(flags, "sessions", "0")) || 0,
-        },
+        policy: { models: flagList(flags, "models"), budget: parseBudgetFlags(flags) },
       });
-      io.stdout.write(`Created project "${p.name}" (slug: ${p.slug}, id: ${p.id})\n`);
-      return 0;
-    }
-    if (sub === "sync" || sub === "apply") {
-      const target = positionals[2];
-      const project = projectStore.get(target);
-      if (!project) throw new Error(`Project "${target}" not found`);
-      const client = makeClient();
-      const { keys = [] } = await client.listKeys();
-      const res = await syncProjectPolicy(client, project, keys, {
-        includeLimit: Boolean(flags["include-limit"]),
-      });
-      io.stdout.write(`Synced ${res.updated.length}/${res.total} keys in project "${project.slug}"\n`);
-      if (res.failed.length) {
-        for (const f of res.failed) io.stderr.write(`  failed ${f.name}: ${f.error}\n`);
-        return 1;
+      if (flags.json) {
+        io.stdout.write(JSON.stringify(g, null, 2) + "\n");
+      } else {
+        io.stdout.write(`Created group "${g.name}" (slug: ${g.slug}, id: ${g.id})\n`);
       }
       return 0;
     }
     if (sub === "on" || sub === "off") {
-      const target = positionals[2];
-      const project = projectStore.get(target);
-      if (!project) throw new Error(`Project "${target}" not found`);
-      const enabled = sub === "on";
-      const client = makeClient();
-      const { keys = [] } = await client.listKeys();
-      const members = keys.filter((k) => {
-        if (k.admin || k.readOnly || k.browser) return false;
-        return resolveKeyProject(k, [project])?.id === project.id;
-      });
-      for (const k of members) await client.setKeyEnabled(k.id, enabled);
-      io.stdout.write(`${enabled ? "Enabled" : "Disabled"} ${members.length} keys in project "${project.slug}"\n`);
+      const g = treeStore.updateGroup(positionals[2], { off: sub === "off" });
+      io.stdout.write(`Group "${g.slug}" ${sub === "off" ? "paused" : "resumed"}\n`);
       return 0;
     }
     if (sub === "delete" || sub === "remove") {
-      const removed = projectStore.remove(positionals[2]);
-      io.stdout.write(`Removed project "${removed.slug}" (underlying Magpie keys untouched)\n`);
+      const removed = treeStore.removeGroup(positionals[2]);
+      io.stdout.write(`Removed group "${removed.slug}"\n`);
       return 0;
     }
-    throw new Error(`Unknown projects subcommand: ${sub}`);
+    throw new Error(`Unknown groups subcommand: ${sub}`);
   }
 
   if (cmd === "keys" || cmd === "key") {
     const sub = positionals[1] || "list";
-    const client = makeClient();
-    const projects = projectStore.list();
-
     if (sub === "list") {
-      const { keys = [] } = await client.listKeys();
-      const filterProj = flagStr(flags, "project");
-      const rows = keys
-        .map((k) => ({ ...k, _proj: resolveKeyProject(k, projects) }))
-        .filter((k) => !filterProj || k._proj?.slug === filterProj || k._proj?.id === filterProj);
-
-      if (flags.json) {
-        io.stdout.write(JSON.stringify(rows, null, 2) + "\n");
-        return 0;
-      }
+      const tree = treeStore.load();
+      const gMap = new Map(tree.groups.map((g) => [g.id, g]));
+      const gFilter = flagStr(flags, "group");
+      const rows = tree.keys.filter((k) => {
+        if (!gFilter) return true;
+        const g = gMap.get(k.groupId);
+        return g?.slug === gFilter || g?.id === gFilter;
+      });
+      if (flags.json) { io.stdout.write(JSON.stringify(rows, null, 2) + "\n"); return 0; }
       printTable(
-        ["ID", "NAME", "PROJECT", "ROLE", "STATE", "LIMIT"],
-        rows.map((k) => [
-          k.id,
-          k.name,
-          k._proj?.slug || "-",
-          k.issues ? "issuer" : k.issuer ? `child:${k.issuer}` : k.admin ? "admin" : "static",
-          k.off ? "off" : "on",
-          k.limit ? `$${k.limit.cost || 0}/${k.limit.period}` : "-",
-        ]),
+        ["ID", "NAME", "GROUP", "PURPOSE", "MASKED", "STATE"],
+        rows.map((k) => [k.id, k.name, gMap.get(k.groupId)?.slug || "-", k.purpose || "-", k.masked, k.off ? "off" : "on"]),
         io.stdout,
       );
       return 0;
     }
-
     if (sub === "create") {
-      const rawName = positionals[2];
-      if (!rawName) throw new Error("Usage: magpie-keyhub keys create <name> [flags]");
-      const projFlag = flagStr(flags, "project");
-      const project = projFlag ? projectStore.get(projFlag) : null;
-      if (projFlag && !project) throw new Error(`Project "${projFlag}" not found`);
-
-      const name =
-        project?.keyPrefix && !rawName.startsWith(project.keyPrefix) && !flags["no-prefix"]
-          ? `${project.keyPrefix}${rawName}`
-          : rawName;
-
-      const added = await client.addKey({ name, readOnly: Boolean(flags["read-only"]) });
-      const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
-      if (!created) throw new Error("Magpie did not return created key");
-
-      const basePolicy = project?.policy || {};
-      const mergedPolicy = {
-        models: flagList(flags, "models").length ? flagList(flags, "models") : basePolicy.models || [],
-        accounts: flagList(flags, "accounts").length ? flagList(flags, "accounts") : basePolicy.accounts || [],
-        aliases: Object.keys(parseAliasesFlag(flags)).length ? parseAliasesFlag(flags) : basePolicy.aliases || {},
-        limit: parseLimitFlags(flags) || basePolicy.limit || null,
-        maxConcurrency: Number(flagStr(flags, "concurrency", String(basePolicy.maxConcurrency || 0))) || 0,
-        maxSessions: Number(flagStr(flags, "sessions", String(basePolicy.maxSessions || 0))) || 0,
-        serviceTier: flagStr(flags, "tier", basePolicy.serviceTier || ""),
-      };
-
-      if (!flags["read-only"]) {
-        await applyPolicyToKey(client, created.id, mergedPolicy, { includeLimit: true });
-      }
-      if (flags.issuer) {
-        await client.setKeyIssuer(created.id, true);
-        if (added.secret) issuerSecrets.set(created.id, added.secret);
-      }
-      if (project) projectStore.attachKey(project.id, created.id);
-
+      const name = positionals[2];
+      if (!name) throw new Error("Usage: magpie-keyhub keys create <name> [flags]");
+      const { key, secret } = treeStore.createKey({
+        name,
+        groupId: flagStr(flags, "group"),
+        owner: flagStr(flags, "owner"),
+        purpose: flagStr(flags, "purpose"),
+        ttl: flagStr(flags, "ttl") || undefined,
+        secret: flagStr(flags, "secret") || undefined,
+        policy: { models: flagList(flags, "models"), budget: parseBudgetFlags(flags) },
+      });
       const writeEnv = flagStr(flags, "write-env");
-      if (writeEnv && added.secret) {
+      if (writeEnv) {
         const s = settingsStore.read();
-        const base = (s.publicUrl || client.baseUrl).replace(/\/+$/, "");
+        const base = (s.publicUrl || "http://127.0.0.1:3517").replace(/\/+$/, "");
         const v1 = base.endsWith("/v1") ? base : `${base}/v1`;
-        const envKey = flagStr(flags, "env-key", "OPENAI_API_KEY");
-        const envUrlKey = flagStr(flags, "env-url-key", "OPENAI_BASE_URL");
-        const dest = writeEnvFile(writeEnv, { [envKey]: added.secret, [envUrlKey]: v1 });
-        io.stdout.write(`Created key "${name}" (${created.id}) [${maskSecret(added.secret)}] -> wrote ${dest}\n`);
+        const dest = writeEnvFile(writeEnv, {
+          [flagStr(flags, "env-key", "OPENAI_API_KEY")]: secret,
+          [flagStr(flags, "env-url-key", "OPENAI_BASE_URL")]: v1,
+        });
+        io.stdout.write(`Created virtual key "${key.name}" (${key.id}) [${maskSecret(secret)}] -> wrote ${dest}\n`);
       } else {
-        io.stdout.write(`Created key "${name}" (${created.id})\n`);
-        io.stdout.write(
-          flags["print-secret"] ? `${added.secret}\n` : `Secret: ${maskSecret(added.secret)} (pass --write-env or --print-secret)\n`,
-        );
+        io.stdout.write(`Created virtual key "${key.name}" (${key.id})\n`);
+        io.stdout.write(flags["print-secret"] ? `${secret}\n` : `Secret: ${maskSecret(secret)} (pass --write-env or --print-secret)\n`);
       }
       return 0;
     }
-
     if (sub === "rotate") {
-      const id = positionals[2];
-      const res = await client.rotateKey(id);
-      if (res.secret && issuerSecrets.get(id)) issuerSecrets.set(id, res.secret);
+      const { key, secret } = treeStore.rotateKey(positionals[2]);
       const writeEnv = flagStr(flags, "write-env");
-      if (writeEnv && res.secret) {
-        const dest = writeEnvFile(writeEnv, { [flagStr(flags, "env-key", "OPENAI_API_KEY")]: res.secret });
-        io.stdout.write(`Rotated key ${id} [${maskSecret(res.secret)}] -> wrote ${dest}\n`);
+      if (writeEnv) {
+        const dest = writeEnvFile(writeEnv, { [flagStr(flags, "env-key", "OPENAI_API_KEY")]: secret });
+        io.stdout.write(`Rotated ${key.id} [${maskSecret(secret)}] -> wrote ${dest}\n`);
       } else {
-        io.stdout.write(`Rotated key ${id}: ${flags["print-secret"] ? res.secret : maskSecret(res.secret)}\n`);
+        io.stdout.write(`Rotated ${key.id}: ${flags["print-secret"] ? secret : maskSecret(secret)}\n`);
       }
       return 0;
     }
-
     if (sub === "on" || sub === "off") {
-      await client.setKeyEnabled(positionals[2], sub === "on");
+      treeStore.updateKey(positionals[2], { off: sub === "off" });
       io.stdout.write(`Key ${positionals[2]} turned ${sub}\n`);
       return 0;
     }
-
     if (sub === "remove" || sub === "delete") {
-      const id = positionals[2];
-      await client.removeKey(id);
-      projectStore.detachKey(id);
-      issuerSecrets.remove(id);
-      io.stdout.write(`Removed key ${id}\n`);
+      treeStore.removeKey(positionals[2]);
+      io.stdout.write(`Removed key ${positionals[2]}\n`);
       return 0;
     }
-
-    if (sub === "issuer") {
-      const id = positionals[2];
-      const mode = positionals[3];
-      if (!id || !["on", "off"].includes(mode)) {
-        throw new Error("Usage: magpie-keyhub keys issuer <id> on|off");
-      }
-      await client.setKeyIssuer(id, mode === "on");
-      io.stdout.write(`Key ${id} native issuer turned ${mode}\n`);
-      return 0;
-    }
-
-    if (sub === "issue") {
-      const parentId = positionals[2];
-      if (!parentId) throw new Error("Usage: magpie-keyhub keys issue <parent-id> --name <n> --ttl <24h>");
-      const parentSecret =
-        flagStr(flags, "parent-secret") || discoverMagpieKeySecret(configDir, parentId) || issuerSecrets.get(parentId);
-      if (!parentSecret) {
-        throw new Error(`No saved secret for Issuer key "${parentId}". Pass --parent-secret <key>`);
-      }
-      const issued = await client.issueChildKey(parentSecret, {
-        name: flagStr(flags, "name", `child-${Date.now()}`),
-        ttl: flagStr(flags, "ttl", "24h"),
-        models: flagList(flags, "models"),
-        accounts: flagList(flags, "accounts"),
-        cost: Number(flagStr(flags, "cost", "0")) || 0,
-        tokens: Number(flagStr(flags, "tokens", "0")) || 0,
-        readOnly: Boolean(flags["read-only"]),
-      });
-      const writeEnv = flagStr(flags, "write-env");
-      if (writeEnv && issued.key) {
-        const s = settingsStore.read();
-        const base = (s.publicUrl || client.baseUrl).replace(/\/+$/, "");
-        const v1 = base.endsWith("/v1") ? base : `${base}/v1`;
-        const dest = writeEnvFile(writeEnv, {
-          [flagStr(flags, "env-key", "OPENAI_API_KEY")]: issued.key,
-          [flagStr(flags, "env-url-key", "OPENAI_BASE_URL")]: v1,
-        });
-        io.stdout.write(`Issued child key "${issued.name}" (expires ${issued.expires}) [${maskSecret(issued.key)}] -> wrote ${dest}\n`);
-      } else {
-        io.stdout.write(`Issued child key "${issued.name}" (${issued.id}, expires ${issued.expires})\n`);
-        io.stdout.write(
-          flags["print-secret"] ? `${issued.key}\n` : `Secret: ${maskSecret(issued.key)} (pass --write-env or --print-secret)\n`,
-        );
-      }
-      return 0;
-    }
-
     throw new Error(`Unknown keys subcommand: ${sub}`);
-  }
-
-  if (cmd === "usage") {
-    const days = Number(flagStr(flags, "days", "7"));
-    const projFlag = flagStr(flags, "project");
-    const projects = projectStore.list();
-    const targetProj = projFlag ? projectStore.get(projFlag) : null;
-    const reader = new UsageReader(configDir);
-    let keys = [];
-    try {
-      const resp = await makeClient().listKeys();
-      keys = resp.keys || [];
-    } catch {
-      // allow offline usage.jsonl inspection
-    }
-    const summary = summarizeUsage(reader.readRecords(), {
-      keys,
-      projects,
-      days: Number.isNaN(days) ? 7 : days,
-      projectId: targetProj?.id || "",
-    });
-    if (flags.json) {
-      io.stdout.write(JSON.stringify(summary, null, 2) + "\n");
-      return 0;
-    }
-    io.stdout.write(
-      `Usage (${days}d): $${summary.totals.cost.toFixed(4)} | ${summary.totals.calls} calls | ${(summary.totals.cacheHitRate * 100).toFixed(1)}% cache hit\n\n`,
-    );
-    printTable(
-      ["PROJECT", "CALLS", "CACHE HIT", "SPEND"],
-      summary.byProject.map((p) => [p.name, p.calls, `${(p.cacheHitRate * 100).toFixed(1)}%`, `$${p.cost.toFixed(4)}`]),
-      io.stdout,
-    );
-    return 0;
   }
 
   throw new Error(`Unknown command: ${cmd}. Run "magpie-keyhub --help" for usage.`);

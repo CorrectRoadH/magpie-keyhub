@@ -1,43 +1,47 @@
 # magpie-keyhub Agent Guide
 
-`magpie-keyhub` is a zero-dependency **Magpie Page Plugin + CLI** that provides an AxonHub-style control plane (Projects / Key Groups, API Keys, Native Issuer short-lived child keys, Account/Routing Groups, and `usage.jsonl` spend/KV-Cache traces) on top of [Magpie](https://github.com/yetone/magpie).
+`magpie-keyhub` (v0.2+) is a zero-dependency **Magpie Page Plugin + CLI** that manages an arbitrary-depth **Virtual Key Tree (`kh_...`)** backed by a single dedicated **Upstream Magpie Root Key (`keyhub`)** and a **zero-copy loopback streaming proxy** (`/v1/*`, `/v1beta/*`).
 
 ## Core Invariants
 
-1. **Pure Control Plane (Zero Extra Proxy Hop)**:
-   - Never intercept or proxy `/v1/*` inference traffic. All LLM traffic goes directly to Magpie so sticky-session KV Cache hit rates and streaming extensions remain untouched.
-   - All mutations to Magpie keys, account groups, and routing groups must go through Magpie's official Management API (`/v1/magpie/admin/*`) and Native Issuer API (`/v1/magpie/keys`) — never mutate `gateway-keys.json` directly.
+1. **Clean Magpie Upstream + Zero-Copy Loopback Proxy**:
+   - Magpie stays spotless with a single dedicated Gateway Key (default `keyhub`, or any user-selected Magpie Gateway Key as Root).
+   - Clients call KeyHub's `/v1/*` and `/v1beta/*` endpoints with virtual keys (`kh_...`) via `Authorization: Bearer`, `x-api-key`, `x-goog-api-key`, or `?key=`.
+   - `lib/proxy.mjs` authenticates the virtual key via SHA-256 hash, validates ancestor status/TTL/model allowlists/hierarchical budgets/concurrency, swaps the credential to the Root Magpie key, and zero-copy streams SSE/JSON to loopback Magpie without modifying messages or session headers (preserving sticky-session KV Cache).
+   - Never duplicate tabs Magpie already provides natively (Overview, flat API Keys, Requests, Pools & Routes). Keep the UI strictly focused on **2 tabs**: `Key Tree` (`Key 树`) and `Settings` (`设置`), using Magpie-native CSS tokens, `.list`/`.row` hierarchy, and `.skeleton` shimmer.
 2. **Zero Runtime Dependencies**:
    - Keep `package.json` free of runtime `dependencies`. Use Node.js >= 20 / Bun built-ins only (`node:http`, `node:https`, `node:fs`, `node:path`, `node:crypto`, `node:os`, `node:url`).
-3. **Magpie Page Plugin Contract**:
-   - `index.mjs` **must have zero side effects on import** (Magpie/community static checks import the entry module without intending to bind ports). Only start the loopback helper inside `plugin.server(input, options)`.
-   - `server.mjs` must send `Content-Security-Policy` with `frame-ancestors * wails:` so Magpie Desktop (macOS/Linux `wails://localhost`) and `magpie web` reverse proxy (`window.magpie.service`) both load the page cleanly.
-   - All frontend API calls in `static/app.js` must use **relative paths** (`api/...`, not `/api/...`) so they work both on `http://127.0.0.1:3517/` and behind Magpie Web's `/_magpie/plugin/<token>/_magpie/service/` path prefix.
-   - All requests from `lib/magpie-client.mjs` to `/v1/magpie/admin/*` must use `node:http` / `node:https` (never `fetch`/undici with browser `Origin` or `Sec-Fetch-*` headers, which Magpie rejects with `403 admin_browser_refused`).
+3. **Magpie Page Plugin & Security Contract**:
+   - `index.mjs` **must have zero side effects on import**. Only start the server inside `plugin.server(input, options)`.
+   - Control plane (`/api/*`) and static UI MUST remain **loopback-only** (`127.0.0.1` / `::1`) even when `listenLan: true` (`0.0.0.0`) is enabled for `/v1/*` inference traffic.
+   - `server.mjs` must handle CORS `OPTIONS` preflight (`204`, `Access-Control-Allow-Origin: null`) before token auth for `magpie web`'s `sandbox allow-scripts` iframe, and send `Content-Security-Policy` with `frame-ancestors * wails:` for Magpie Desktop.
+   - All frontend API calls in `static/app.js` must use **relative paths** (`api/...`) and guard `localStorage` with `try/catch` (sandboxed `Origin: null` throws on `localStorage`).
+   - All requests from `lib/magpie-client.mjs` to `/v1/magpie/admin/*` must use `node:http` / `node:https` (never browser `Origin` or `Sec-Fetch-*` headers).
 4. **Secrets & Persistence Hygiene**:
-   - Store KeyHub state inside `<magpie-config-dir>/keyhub/`:
-     - `projects.json` (0600, no secrets)
-     - `settings.json` (0600, `gatewayUrl`, `publicUrl`, `adminKey`)
-     - `issuer-secrets.json` (0600, optional server-side parent Issuer secrets; never returned in GET responses)
+   - Read `<configDir>/caller-keys.json` read-only server-side to automatically reuse Magpie's Admin Key and Root Key secrets without duplicating credentials.
+   - Store KeyHub state inside `<configDir>/keyhub/`:
+     - `tree.json` (0600 — virtual keys store SHA-256 `keyHash` only, never plaintext `kh_...` secrets)
+     - `ledger.jsonl` (0600 — append-only immutable billing ledger stamping `{ keyId, groupIds, rootId, owner, purpose }` at call time)
+     - `settings.json` (0600 — `gatewayUrl`, `publicUrl`, optional `adminKey`)
    - CLI `--write-env` writes secrets directly to target `.env` files and prints only masked secrets to stdout unless `--print-secret` is explicitly passed.
 
 ## Repository Layout
 
 | Path | Purpose |
 | --- | --- |
-| `index.mjs` | Magpie OpenCode v1 plugin entry (`server(input, options)` lifecycle) |
-| `server.mjs` | Thin loopback HTTP helper + static UI server (`window.__KEYHUB_TOKEN__` auth) |
-| `lib/config.mjs` | Magpie config dir detection (`cwd` / `MAGPIE_CONFIG_DIR` / XDG), settings & secret stores |
-| `lib/magpie-client.mjs` | Zero-dep `node:http`/`node:https` client for `/v1/magpie/admin/*` and `/v1/magpie/keys` |
-| `lib/projects.mjs` | Project (Key Group) store, prefix/explicit/issuer membership resolver, policy sync |
-| `lib/usage.mjs` | Read-only `usage.jsonl` parser (mtime-cached) & Project/Key/Model/Day aggregator |
-| `lib/mock-data.mjs` | In-memory mock Magpie backend for `--mock` mode |
+| `index.mjs` | Magpie OpenCode v1 plugin entry (`server(input, options)` lifecycle, passes `listenLan`) |
+| `server.mjs` | Control-plane API (`/api/*`, loopback-only), static UI server, and `/v1/*` proxy router |
+| `lib/config.mjs` | Magpie config dir detection, `SettingsStore`, read-only `caller-keys.json` discovery |
+| `lib/magpie-client.mjs` | Zero-dep `node:http`/`node:https` client for `/v1/magpie/admin/*` |
+| `lib/tree.mjs` | `TreeStore` (Roots, arbitrary-depth Groups, Virtual Keys), cycle guard, `resolveKeyChain` |
+| `lib/ledger.mjs` | `LedgerStore` (`ledger.jsonl`), immutable attribution, hierarchical `checkBudgets` |
+| `lib/proxy.mjs` | Zero-copy loopback streaming proxy for OpenAI/Anthropic/Gemini + SSE/JSON usage metering |
 | `page/` | Magpie sandboxed iframe bootstrap (`index.html`, `boot.js`, `icon.svg`) |
-| `static/` | Single-page console UI (`index.html`, `app.css`, `app.js`, bilingual EN/ZH, Dark/Light) |
+| `static/` | 2-tab Magpie-native console UI (`index.html`, `app.css`, `app.js`, EN/ZH, Dark/Light) |
 | `cli/index.mjs` | `magpie-keyhub` CLI (`bin` entry in `package.json`; keep path as `cli/index.mjs` without `./`) |
 | `docs/` | GitHub Pages site (`index.html` landing page + `docs/demo/` browser-only interactive demo) |
 | `scripts/build-pages.mjs` | Syncs `static/app.css`, `static/app.js`, and `static/index.html` into `docs/demo/` |
-| `test/keyhub.test.mjs` | Unit, fake-Magpie integration, CSP/auth, Issuer, and CLI E2E tests |
+| `test/keyhub.test.mjs` | Unit, Tree/Ledger, fake-Magpie streaming proxy, CORS/CSP, budget & CLI E2E tests |
 
 ## Development & Verification
 
@@ -52,7 +56,7 @@ npm publish --dry-run     # Ensure tarball is clean with zero npm 11 warnings (b
 Local preview without a Magpie instance:
 
 ```sh
-npm run start:mock        # Serves http://127.0.0.1:3517/ with mock projects, keys, Issuer & usage
+npm run start:mock        # Serves http://127.0.0.1:3517/ with seeded mock tree & ledger
 ```
 
 ## Release & Deployment
@@ -63,6 +67,6 @@ npm run start:mock        # Serves http://127.0.0.1:3517/ with mock projects, ke
   - Uses Node 24 (`npm >= 11.5.1`), `permissions: id-token: write`, and **must NOT** set `registry-url` or `NODE_AUTH_TOKEN` (both break OIDC handshake).
   - Standard release command (no `NPM_TOKEN` needed):
     ```sh
-    npm version patch && git push --follow-tags
+    npm version minor && git push --follow-tags
     ```
   - Always ensure `npm test` and `npm run build:pages` pass and working tree is clean before tagging.

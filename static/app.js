@@ -6,109 +6,96 @@
       navTree: "Key Tree",
       navSettings: "Settings",
       refresh: "Refresh",
+      addRoot: "+ Root",
+      newGroup: "+ Group",
       newKey: "+ New Key",
-      newProject: "+ Group",
       connected: "Connected",
       disconnected: "Disconnected",
       mockMode: "Mock",
       demoMode: "Demo",
-      noData: "No keys yet",
-      syncPolicy: "Sync Policy",
-      enableAll: "Enable Group",
-      pauseAll: "Pause Group",
-      edit: "Edit",
-      delete: "Delete",
-      createKey: "+ Key",
-      createIssuer: "+ Issuer",
-      issueChild: "Issue Child",
-      saveSecret: "Save Secret",
-      allTypes: "All",
-      staticKeys: "Static",
-      issuerParents: "Issuer",
-      childKeys: "Child",
-      searchKeys: "Filter groups, keys, models…",
+      noRootTitle: "Create a dedicated `keyhub` root key in Magpie",
+      noRootDesc: "Keep Magpie clean with a single upstream Gateway Key (`keyhub`). Every group and virtual key (`kh_...`) you create lives in the tree below it with hierarchical budgets and zero extra hops outside loopback.",
+      quickCreateRoot: "Create `keyhub` Root Key",
+      bindExistingRoot: "Bind Existing Magpie Key",
+      searchKeys: "Filter groups, keys, owners, models…",
       expandAll: "Expand All",
       collapseAll: "Collapse All",
+      edit: "Edit",
+      delete: "Delete",
+      addSubGroup: "+ Subgroup",
+      addKey: "+ Key",
       connectSnippet: "Connect",
       rotate: "Rotate",
       enable: "Enable",
       disable: "Disable",
-      revoke: "Revoke",
-      saveSettings: "Save & Test Connection",
+      pause: "Pause",
+      resume: "Resume",
+      saveSettings: "Save & Test",
       cancel: "Cancel",
       save: "Save",
       create: "Create",
       copy: "Copy",
       copied: "Copied to clipboard",
       close: "Close",
-      confirmDeleteProject: "Remove this group definition? (Underlying Magpie keys are NOT deleted.)",
-      confirmDeleteKey: "Permanently delete this Magpie Gateway Key?",
-      confirmRotateKey: "Rotate this key? The old secret stops working immediately.",
-      secretNotice: "Save this key secret now — Magpie only returns it once.",
+      confirmDeleteGroup: "Delete this group? (Child groups & keys will be moved up one level, not deleted.)",
+      confirmDeleteKey: "Permanently revoke & delete this virtual key?",
+      confirmRotateKey: "Rotate this virtual key? The old secret stops working immediately.",
+      secretNotice: "Save this virtual key now — KeyHub stores only its SHA-256 hash and cannot show it again.",
     },
     zh: {
       navTree: "Key 树",
       navSettings: "设置",
       refresh: "刷新",
+      addRoot: "+ 根 Key",
+      newGroup: "+ 分组",
       newKey: "+ 新建 Key",
-      newProject: "+ 项目组",
       connected: "已连接",
       disconnected: "未连接",
       mockMode: "Mock",
       demoMode: "Demo",
-      noData: "暂无 Key",
-      syncPolicy: "同步组策略",
-      enableAll: "全组启用",
-      pauseAll: "全组暂停",
-      edit: "编辑",
-      delete: "删除",
-      createKey: "+ Key",
-      createIssuer: "+ Issuer",
-      issueChild: "签发子 Key",
-      saveSecret: "存父密钥",
-      allTypes: "全部",
-      staticKeys: "静态",
-      issuerParents: "Issuer",
-      childKeys: "子 Key",
-      searchKeys: "搜索项目组、Key 名称、模型…",
+      noRootTitle: "在 Magpie 里建一把专属 `keyhub` 根 Key",
+      noRootDesc: "让 Magpie 本身只保留一把干净的上游总 Key（`keyhub`），你的所有项目分组和虚拟 Key（`kh_...`）全挂在这棵树下，支持任意层级共享总预算、永不过期或按 TTL 过期，并通过回环零拷贝流式透传到 Magpie。",
+      quickCreateRoot: "一键创建 `keyhub` 根 Key",
+      bindExistingRoot: "绑定已有 Magpie Key",
+      searchKeys: "搜索分组、Key、归属人、用途、模型…",
       expandAll: "全部展开",
       collapseAll: "全部折叠",
+      edit: "编辑",
+      delete: "删除",
+      addSubGroup: "+ 子组",
+      addKey: "+ Key",
       connectSnippet: "接入",
       rotate: "轮换",
       enable: "启用",
       disable: "停用",
-      revoke: "吊销",
-      saveSettings: "保存并测试连接",
+      pause: "暂停",
+      resume: "恢复",
+      saveSettings: "保存并测试",
       cancel: "取消",
       save: "保存",
       create: "创建",
       copy: "复制",
       copied: "已复制到剪贴板",
       close: "关闭",
-      confirmDeleteProject: "仅删除该分组定义？（不会删除 Magpie 底层已有的 Key）",
-      confirmDeleteKey: "确定永久删除这把 Magpie Gateway Key？正在使用它的服务会立即 401。",
+      confirmDeleteGroup: "删除这个分组？（下级子组和虚拟 Key 会自动上移一级，不会被删除）",
+      confirmDeleteKey: "确定永久删除这把虚拟 Key？",
       confirmRotateKey: "确定轮换密钥？旧密钥会立即失效。",
-      secretNotice: "请立刻保存此明文密钥 —— Magpie 仅在创建或轮换时返回一次。",
+      secretNotice: "请立刻保存此明文密钥 —— KeyHub 仅保存 SHA-256 哈希，之后无法再查。",
     },
   };
 
-  const safeGetStorage = (k) => {
-    try { return localStorage.getItem(k); } catch { return null; }
-  };
-  const safeSetStorage = (k, v) => {
-    try { localStorage.setItem(k, v); } catch { /* sandbox opaque origin */ }
-  };
+  const safeGet = (k) => { try { return localStorage.getItem(k); } catch { return null; } };
+  const safeSet = (k, v) => { try { localStorage.setItem(k, v); } catch {} };
 
   const params = new URLSearchParams(location.search);
   const state = {
-    lang: params.get("lang")?.startsWith("en") ? "en" : (params.get("lang")?.startsWith("zh") ? "zh" : (safeGetStorage("keyhub_lang") || "zh")),
-    theme: params.get("theme") || safeGetStorage("keyhub_theme") || "dark",
+    lang: params.get("lang")?.startsWith("en") ? "en" : (params.get("lang")?.startsWith("zh") ? "zh" : (safeGet("keyhub_lang") || "zh")),
+    theme: params.get("theme") || safeGet("keyhub_theme") || "dark",
     tab: params.get("tab") === "settings" ? "settings" : "tree",
-    days: 30,
+    window: "month",
     data: null,
-    collapsedGroups: new Set(),
-    keyFilterType: "all",
-    keySearch: "",
+    collapsed: new Set(),
+    search: "",
     staticDemo: Boolean(window.__KEYHUB_STATIC_DEMO__),
   };
 
@@ -123,14 +110,8 @@
 
   const fmtUsd = (n) => `$${Number(n || 0).toFixed(Number(n || 0) >= 10 ? 2 : 3)}`;
   const fmtNum = (n) => Number(n || 0).toLocaleString();
-  const fmtTime = (iso) => {
-    if (!iso) return "-";
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
-  };
   const fmtRemaining = (iso) => {
-    if (!iso) return "-";
+    if (!iso) return "";
     const ms = Date.parse(iso) - Date.now();
     if (ms <= 0) return state.lang === "zh" ? "已过期" : "Expired";
     const h = Math.floor(ms / 3600000);
@@ -202,12 +183,12 @@
   function renderLoadingSkeleton(root) {
     root.innerHTML = `
       <div class="summary-strip">
-        <span class="skeleton" style="width:140px;height:14px"></span>
-        <span class="skeleton" style="width:110px;height:14px"></span>
-        <span class="skeleton" style="width:100px;height:14px"></span>
+        <span class="skeleton" style="width:120px;height:14px"></span>
+        <span class="skeleton" style="width:90px;height:14px"></span>
+        <span class="skeleton" style="width:90px;height:14px"></span>
       </div>
       <div class="list">
-        ${Array.from({ length: 5 }, () => `<div class="row"><span class="skeleton" style="width:100%;height:18px"></span></div>`).join("")}
+        ${Array.from({ length: 4 }, () => `<div class="row"><span class="skeleton" style="width:100%;height:18px"></span></div>`).join("")}
       </div>
     `;
   }
@@ -276,7 +257,7 @@
     } else if (state.staticDemo) {
       banner.hidden = false;
       banner.className = "banner";
-      banner.innerHTML = `<span>${state.lang === "zh" ? "GitHub Pages 交互 Demo（数据仅存于浏览器内存，可自由体验树形 Key 组与原生 Issuer 签发）。" : "Interactive GitHub Pages Demo — runs in browser memory."}</span>
+      banner.innerHTML = `<span>${state.lang === "zh" ? "GitHub Pages 交互 Demo：展示 Magpie 单一 `keyhub` 根 Key + 树形虚拟 Key（数据仅存浏览器内存）。" : "Interactive GitHub Pages Demo — single `keyhub` Magpie root + virtual key tree."}</span>
         <a class="btn sm primary" href="../" style="text-decoration:none">${state.lang === "zh" ? "安装文档" : "Install Docs"}</a>`;
     } else {
       banner.hidden = true;
@@ -300,246 +281,232 @@
     return renderTree(root);
   }
 
-  function pickSpendBucket(spendObj) {
-    if (!spendObj) return { calls: 0, tokens: 0, cost: 0 };
-    if (state.days === 1) return spendObj.today || { calls: 0, tokens: 0, cost: 0 };
-    if (state.days === 0) return spendObj.total || { calls: 0, tokens: 0, cost: 0 };
-    return spendObj.month || { calls: 0, tokens: 0, cost: 0 };
+  function spendOf(obj) {
+    const s = obj?.spend?.[state.window];
+    return s || { calls: 0, tokens: 0, cost: 0 };
   }
 
-  // ---- MAIN VIEW: UNIFIED MAGPIE-NATIVE KEY TREE ----
+  function renderBudgetCell(budget, spendObj) {
+    const cur = spendObj?.[budget?.period || state.window] || { calls: 0, tokens: 0, cost: 0 };
+    if (budget && (budget.cost || budget.tokens)) {
+      const cap = budget.cost || budget.tokens;
+      const used = budget.cost ? cur.cost : cur.tokens;
+      const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
+      const cls = pct >= 95 ? "full" : pct >= 75 ? "warn" : "";
+      return `<div class="budget-cell">
+        <div class="mono" style="font-size:11.5px;text-align:right">${budget.cost ? `$${Number(used).toFixed(2)} / $${cap}` : `${fmtNum(used)} / ${fmtNum(cap)}`} <span class="dim">/${esc(budget.period)}</span></div>
+        <div class="budget-track"><div class="budget-fill ${cls}" style="width:${pct}%"></div></div>
+      </div>`;
+    }
+    if (cur.tokens > 0 || cur.calls > 0) {
+      return `<div class="mono" style="font-size:11.5px;text-align:right">${cur.cost > 0 ? fmtUsd(cur.cost) : `${fmtNum(cur.tokens)} tok`} <span class="dim">(${cur.calls})</span></div>`;
+    }
+    return `<span class="dim" style="font-size:11.5px">—</span>`;
+  }
+
+  // ---- MAIN VIEW: VIRTUAL KEY TREE ----
   function renderTree(root) {
-    const { projects, keys, spendSummary } = state.data;
-    const keyById = new Map(keys.map((k) => [k.id, k]));
-    const winLabel = state.days === 1 ? "Today" : state.days === 0 ? "Total" : "Month";
-    const totalB = pickSpendBucket(spendSummary);
-    const activeKeys = keys.filter((k) => !k.off).length;
-    const issuerCount = keys.filter((k) => k.issues).length;
-    const childCount = keys.filter((k) => k.issuer).length;
+    const { roots, groups, keys, spendSummary } = state.data;
 
-    const q = state.keySearch.trim().toLowerCase();
-    const keyMatches = (k) => {
-      if (state.keyFilterType === "static" && (k.issues || k.issuer)) return false;
-      if (state.keyFilterType === "issuer" && !k.issues) return false;
-      if (state.keyFilterType === "child" && !k.issuer) return false;
-      if (!q) return true;
-      const hay = `${k.name} ${k.id} ${(k.models || []).join(" ")} ${(k.accounts || []).join(" ")} ${k.projectName}`.toLowerCase();
-      return hay.includes(q);
-    };
-
-    // Build tree groups: each Project + optional Unassigned group
-    const treeGroups = projects.map((p) => {
-      const allMembers = keys.filter((k) => k.projectId === p.id);
-      const projNameMatch = q && `${p.name} ${p.slug} ${p.description} ${p.keyPrefix}`.toLowerCase().includes(q);
-      const visibleMembers = projNameMatch ? allMembers : allMembers.filter(keyMatches);
-      return {
-        id: p.id,
-        project: p,
-        name: p.name,
-        color: p.color,
-        prefix: p.keyPrefix,
-        description: p.description || p.slug,
-        allMembers,
-        visibleMembers,
-        spend: pickSpendBucket(p.stats?.spend),
+    // First-run onboarding: create/bind the single upstream `keyhub` root key
+    if (roots.length === 0) {
+      root.innerHTML = `
+        <div class="list">
+          <div class="row" style="padding:20px 18px;flex-direction:column;align-items:flex-start;gap:12px">
+            <div>
+              <div class="name" style="font-size:15px">${esc(t("noRootTitle"))}</div>
+              <div class="sub" style="white-space:normal;margin-top:5px;max-width:680px">${esc(t("noRootDesc"))}</div>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn primary" id="onboard-create-root">${esc(t("quickCreateRoot"))}</button>
+              <button class="btn" id="onboard-bind-root">${esc(t("bindExistingRoot"))}</button>
+            </div>
+          </div>
+        </div>
+      `;
+      document.getElementById("onboard-create-root").onclick = async () => {
+        try {
+          await api("POST", "/roots", { name: "keyhub", description: "Dedicated Magpie upstream key for KeyHub", isDefault: true });
+          toast("Created `keyhub` root key in Magpie!");
+          await loadAll();
+        } catch (e) {
+          toast(e.message, "err");
+        }
       };
-    });
-
-    const unassignedAll = keys.filter((k) => !k.projectId);
-    const unassignedVisible = unassignedAll.filter(keyMatches);
-    if (unassignedVisible.length > 0) {
-      let cost = 0, calls = 0, tokens = 0;
-      for (const k of unassignedAll) {
-        const b = pickSpendBucket(k.spend);
-        cost += b.cost; calls += b.calls; tokens += b.tokens;
-      }
-      treeGroups.push({
-        id: "__unassigned__",
-        project: null,
-        name: state.lang === "zh" ? "未分组" : "Unassigned",
-        color: "#7c7c86",
-        prefix: "",
-        description: state.lang === "zh" ? "尚未归入任何项目组的 Key" : "Keys not yet assigned to a group",
-        allMembers: unassignedAll,
-        visibleMembers: unassignedVisible,
-        spend: { cost, calls, tokens },
-      });
+      document.getElementById("onboard-bind-root").onclick = () => openRootModal(null);
+      return;
     }
 
-    const filteredGroups = treeGroups.filter((g) => {
-      if (q || state.keyFilterType !== "all") {
-        return g.visibleMembers.length > 0 || (g.project && q && `${g.name} ${g.project.slug}`.toLowerCase().includes(q));
-      }
-      return true;
-    });
+    const q = state.search.trim().toLowerCase();
+    const keyMatches = (k) => {
+      if (!q) return true;
+      const hay = `${k.name} ${k.masked} ${k.owner} ${k.purpose} ${(k.policy?.models || []).join(" ")}`.toLowerCase();
+      return hay.includes(q);
+    };
+    const groupMatches = (g) => {
+      if (!q) return true;
+      return `${g.name} ${g.slug} ${g.description} ${g.owner} ${g.purpose} ${(g.policy?.models || []).join(" ")}`.toLowerCase().includes(q);
+    };
 
-    const renderKeyNode = (k, { isChild = false, branch = "├─" } = {}) => {
-      const roleChip = k.issues
-        ? `<span class="chip purple">Issuer</span>`
-        : k.issuer
-          ? `<span class="chip blue">Child · ${esc(fmtRemaining(k.expires))}</span>`
-          : k.admin
-            ? `<span class="chip amber">Admin</span>`
-            : k.readOnly
-              ? `<span class="chip">Read-only</span>`
-              : "";
-      const statusChip = k.off ? `<span class="chip red">Off</span>` : `<span class="chip green">On</span>`;
+    const groupsByParent = new Map(); // key: `${rootId}:${parentGroupId}`
+    for (const g of groups) {
+      const k = `${g.rootId}:${g.parentGroupId || ""}`;
+      if (!groupsByParent.has(k)) groupsByParent.set(k, []);
+      groupsByParent.get(k).push(g);
+    }
 
-      const kb = pickSpendBucket(k.spend);
-      let budgetHtml = `<span class="dim" style="font-size:11.5px">${kb.cost > 0 ? `${fmtUsd(kb.cost)}` : "—"}</span>`;
-      if (k.limit && (k.limit.cost || k.limit.tokens)) {
-        const cap = k.limit.cost || k.limit.tokens;
-        const used = k.limit.cost
-          ? (k.used?.cost ?? k.limit.usedCost ?? 0)
-          : (k.used?.tokens ?? k.limit.usedTokens ?? 0);
-        const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
-        const cls = pct >= 95 ? "full" : pct >= 75 ? "warn" : "";
-        budgetHtml = `<div class="budget-cell">
-          <div class="mono" style="font-size:11.5px;text-align:right">${k.limit.cost ? `$${Number(used).toFixed(2)} / $${cap}` : `${fmtNum(used)} / ${fmtNum(cap)}`} <span class="dim">/${esc(k.limit.period)}</span></div>
-          <div class="budget-track"><div class="budget-fill ${cls}" style="width:${pct}%"></div></div>
-        </div>`;
-      } else if (kb.cost > 0) {
-        budgetHtml = `<div class="mono" style="font-size:11.5px;text-align:right">${fmtUsd(kb.cost)} <span class="dim">${winLabel.toLowerCase()}</span></div>`;
-      }
+    const keysByGroup = new Map(); // key: `${rootId}:${groupId}`
+    for (const k of keys) {
+      const mapKey = `${k.rootId}:${k.groupId || ""}`;
+      if (!keysByGroup.has(mapKey)) keysByGroup.set(mapKey, []);
+      keysByGroup.get(mapKey).push(k);
+    }
 
-      const scopeParts = [
-        k.masked || k.id,
-        ...(k.accounts || []),
-        ...(k.models || []).slice(0, 3),
-        (k.models || []).length > 3 ? `+${k.models.length - 3}` : "",
-      ].filter(Boolean);
+    const hasVisibleInSubtree = (rootId, groupId) => {
+      const subGroups = groupsByParent.get(`${rootId}:${groupId}`) || [];
+      const directKeys = keysByGroup.get(`${rootId}:${groupId}`) || [];
+      if (directKeys.some(keyMatches)) return true;
+      return subGroups.some((sg) => groupMatches(sg) || hasVisibleInSubtree(rootId, sg.id));
+    };
 
-      return `<div class="sub-row ${isChild ? "child-row" : ""}">
-        <span class="tree-branch">${branch}</span>
+    const renderKeyRow = (k, depth, isLast) => {
+      const padLeft = 14 + depth * 22;
+      const expired = k.expiresAt && Date.now() >= Date.parse(k.expiresAt);
+      const statusChip = k.off
+        ? `<span class="chip red">Off</span>`
+        : expired
+          ? `<span class="chip red">Expired</span>`
+          : `<span class="chip green">On</span>`;
+      const ttlChip = k.expiresAt && !expired ? `<span class="chip blue">TTL ${esc(fmtRemaining(k.expiresAt))}</span>` : "";
+      const metaChips = [
+        k.purpose ? `<span class="chip purple">${esc(k.purpose)}</span>` : "",
+        k.owner ? `<span class="chip">${esc(k.owner)}</span>` : "",
+        ttlChip,
+        statusChip,
+      ].join(" ");
+      const scope = [
+        k.masked,
+        ...(k.policy?.models || []).slice(0, 3),
+        (k.policy?.models || []).length > 3 ? `+${k.policy.models.length - 3}` : "",
+      ].filter(Boolean).join(" · ");
+
+      return `<div class="sub-row" style="padding-left:${padLeft}px">
+        <span class="tree-branch">${isLast ? "└─" : "├─"}</span>
         <div class="who">
           <div class="name-line">
             <span class="name">${esc(k.name)}</span>
-            ${roleChip}
-            ${statusChip}
+            ${metaChips}
           </div>
-          <div class="sub">${esc(scopeParts.join(" · "))}</div>
+          <div class="sub">${esc(scope)}</div>
         </div>
-        <div style="min-width:125px;text-align:right">${budgetHtml}</div>
+        <div style="min-width:120px;text-align:right">${renderBudgetCell(k.policy?.budget, k.spend)}</div>
         <div class="actions">
           <button class="btn xs" data-kact="connect" data-id="${esc(k.id)}">${esc(t("connectSnippet"))}</button>
-          ${k.issues ? `<button class="btn purple xs" data-act="issue-child" data-id="${esc(k.id)}">${esc(t("issueChild"))}</button>` : ""}
-          ${k.issues && !k.hasStoredIssuerSecret ? `<button class="btn xs" data-kact="save-secret" data-id="${esc(k.id)}">${esc(t("saveSecret"))}</button>` : ""}
-          ${!k.issuer && !k.admin ? `<button class="btn xs" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>` : ""}
-          ${!k.issuer && !k.admin ? `<button class="btn xs" data-kact="toggle" data-id="${esc(k.id)}">${esc(k.off ? t("enable") : t("disable"))}</button>` : ""}
-          ${!k.issuer && !k.admin ? `<button class="btn xs" data-kact="rotate" data-id="${esc(k.id)}">${esc(t("rotate"))}</button>` : ""}
-          ${!k.admin ? `<button class="btn danger xs" data-kact="delete" data-id="${esc(k.id)}">${esc(k.issuer ? t("revoke") : t("delete"))}</button>` : ""}
+          <button class="btn xs" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>
+          <button class="btn xs" data-kact="toggle" data-id="${esc(k.id)}">${esc(k.off ? t("enable") : t("disable"))}</button>
+          <button class="btn xs" data-kact="rotate" data-id="${esc(k.id)}">${esc(t("rotate"))}</button>
+          <button class="btn danger xs" data-kact="delete" data-id="${esc(k.id)}">${esc(t("delete"))}</button>
         </div>
       </div>`;
     };
 
-    const treeHtml = filteredGroups.length
-      ? filteredGroups
-          .map((g) => {
-            const p = g.project;
-            const pol = p?.policy || {};
-            const budgetStr = pol.limit
-              ? `${pol.limit.cost ? `$${pol.limit.cost}` : `${fmtNum(pol.limit.tokens)} tok`}/${pol.limit.period}`
-              : "";
-            const isOpen = !state.collapsedGroups.has(g.id);
+    const renderGroupNodes = (rootId, parentGroupId, depth) => {
+      const subGroups = (groupsByParent.get(`${rootId}:${parentGroupId}`) || []).filter(
+        (g) => !q || groupMatches(g) || hasVisibleInSubtree(rootId, g.id),
+      );
+      const directKeys = (keysByGroup.get(`${rootId}:${parentGroupId}`) || []).filter(keyMatches);
+      const out = [];
 
-            // Build 2nd & 3rd levels: top-level keys (non-child, or orphan child) with Issuer children nested right below their parent
-            const topKeys = g.visibleMembers.filter((k) => !k.issuer || !g.visibleMembers.some((x) => x.id === k.issuer));
-            const childrenByParent = new Map();
-            for (const k of g.visibleMembers) {
-              if (k.issuer && g.visibleMembers.some((x) => x.id === k.issuer)) {
-                if (!childrenByParent.has(k.issuer)) childrenByParent.set(k.issuer, []);
-                childrenByParent.get(k.issuer).push(k);
-              }
-            }
+      subGroups.forEach((g) => {
+        const isOpen = !state.collapsed.has(g.id);
+        const padLeft = 14 + depth * 22;
+        const pol = g.policy || {};
+        const subParts = [
+          g.description,
+          ...(pol.models || []).slice(0, 3),
+        ].filter(Boolean).join(" · ");
 
-            const keyNodes = [];
-            topKeys.forEach((k, idx) => {
-              const kids = childrenByParent.get(k.id) || [];
-              const isLast = idx === topKeys.length - 1;
-              keyNodes.push(renderKeyNode(k, { isChild: false, branch: isLast && !kids.length ? "└─" : "├─" }));
-              kids.forEach((ck, ci) => {
-                keyNodes.push(renderKeyNode(ck, { isChild: true, branch: ci === kids.length - 1 ? "└─" : "├─" }));
-              });
-            });
+        out.push(`<div class="row clickable ${isOpen ? "open" : ""}" style="padding-left:${padLeft}px;background:var(--card-2)" data-toggle-node="${esc(g.id)}">
+          <span class="chev">▸</span>
+          <span class="proj-dot" style="background:${esc(g.color)}"></span>
+          <div class="who">
+            <div class="name-line">
+              <span class="name">${esc(g.name)}</span>
+              ${g.purpose ? `<span class="chip purple">${esc(g.purpose)}</span>` : ""}
+              ${g.owner ? `<span class="chip">${esc(g.owner)}</span>` : ""}
+              ${g.off ? `<span class="chip red">Paused</span>` : ""}
+            </div>
+            ${subParts ? `<div class="sub">${esc(subParts)}</div>` : ""}
+          </div>
+          <div style="min-width:120px;text-align:right">${renderBudgetCell(pol.budget, g.spend)}</div>
+          <div class="actions" data-stop-prop="1">
+            <button class="btn primary xs" data-gact="add-key" data-id="${esc(g.id)}">${esc(t("addKey"))}</button>
+            <button class="btn xs" data-gact="add-sub" data-id="${esc(g.id)}">${esc(t("addSubGroup"))}</button>
+            <button class="btn xs" data-gact="toggle" data-id="${esc(g.id)}">${esc(g.off ? t("resume") : t("pause"))}</button>
+            <button class="btn xs" data-gact="edit" data-id="${esc(g.id)}">${esc(t("edit"))}</button>
+            <button class="btn danger xs" data-gact="delete" data-id="${esc(g.id)}">${esc(t("delete"))}</button>
+          </div>
+        </div>`);
 
-            const policyBar = p
-              ? `<div class="group-bar">
-                  <div class="group-bar-left">
-                    <span>Policy:</span>
-                    ${(pol.accounts || []).map((a) => `<span class="chip green">${esc(a)}</span>`).join("")}
-                    ${(pol.models || []).map((m) => `<span class="chip">${esc(m)}</span>`).join("")}
-                    ${budgetStr ? `<span class="chip amber">${esc(budgetStr)}</span>` : ""}
-                    ${!(pol.accounts?.length || pol.models?.length || budgetStr) ? `<span class="dim">No default restrictions</span>` : ""}
-                  </div>
-                  <div class="group-bar-right">
-                    <button class="btn xs" data-act="proj-sync" data-id="${esc(p.id)}">${esc(t("syncPolicy"))}</button>
-                    <button class="btn xs" data-act="proj-pause" data-id="${esc(p.id)}">${esc(t("pauseAll"))}</button>
-                    <button class="btn xs" data-act="proj-enable" data-id="${esc(p.id)}">${esc(t("enableAll"))}</button>
-                    <button class="btn danger xs" data-act="proj-del" data-id="${esc(p.id)}">${esc(t("delete"))}</button>
-                  </div>
-                </div>`
-              : "";
+        if (isOpen) {
+          out.push(...renderGroupNodes(rootId, g.id, depth + 1));
+        }
+      });
 
-            const bodyHtml = isOpen
-              ? `<div class="group-body">
-                  ${policyBar}
-                  ${keyNodes.length ? keyNodes.join("") : `<div class="sub-row"><span class="dim">${esc(t("noData"))}</span></div>`}
-                </div>`
-              : "";
+      directKeys.forEach((k, idx) => {
+        out.push(renderKeyRow(k, depth, idx === directKeys.length - 1));
+      });
 
-            const activeInGroup = g.allMembers.filter((k) => !k.off).length;
-            return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-proj="${esc(g.id)}">
-              <span class="chev">▸</span>
-              <span class="proj-dot" style="background:${esc(g.color)}"></span>
-              <div class="who">
-                <div class="name-line">
-                  <span class="name">${esc(g.name)}</span>
-                  ${g.prefix ? `<span class="chip blue">${esc(g.prefix)}*</span>` : ""}
-                  ${p?.issuerKey ? `<span class="chip purple">Issuer</span>` : ""}
-                  ${budgetStr ? `<span class="chip amber">${esc(budgetStr)}</span>` : ""}
-                </div>
-                <div class="sub">${esc(g.description)}</div>
-              </div>
-              <div class="metrics">
-                <div class="metric-item"><div class="m-lbl">Keys</div><div class="m-val">${activeInGroup}/${g.allMembers.length}</div></div>
-                <div class="metric-item"><div class="m-lbl">${winLabel}</div><div class="m-val">${fmtUsd(g.spend.cost)}</div></div>
-              </div>
-              <div class="actions" data-stop-prop="1">
-                ${
-                  p
-                    ? `<button class="btn primary xs" data-act="proj-add-key" data-id="${esc(p.id)}">${esc(t("createKey"))}</button>
-                       ${
-                         p.issuerKey
-                           ? `<button class="btn purple xs" data-act="issue-child" data-id="${esc(p.issuerKey.id)}">${esc(t("issueChild"))}</button>`
-                           : `<button class="btn purple xs" data-act="proj-create-issuer" data-id="${esc(p.id)}">${esc(t("createIssuer"))}</button>`
-                       }
-                       <button class="btn xs" data-act="edit-proj" data-id="${esc(p.id)}">${esc(t("edit"))}</button>`
-                    : ""
-                }
-              </div>
-            </div>${bodyHtml}`;
-          })
-          .join("")
-      : `<div class="empty">${esc(t("noData"))}</div>`;
+      return out;
+    };
+
+    const rootBlocks = roots.map((r) => {
+      const isOpen = !state.collapsed.has(r.id);
+      const rootKeyCount = keys.filter((k) => k.rootId === r.id).length;
+      const rootGroupCount = groups.filter((g) => g.rootId === r.id).length;
+      const children = isOpen ? renderGroupNodes(r.id, "", 1) : [];
+
+      const healthChip = r.magpieMissing
+        ? `<span class="chip red">Missing in Magpie</span>`
+        : r.magpieOff
+          ? `<span class="chip red">Magpie Key Off</span>`
+          : r.hasSecret
+            ? `<span class="chip green">Active Root</span>`
+            : `<span class="chip amber">No Secret</span>`;
+
+      return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(r.id)}">
+        <span class="chev">▸</span>
+        <div class="who">
+          <div class="name-line">
+            <span class="name">${esc(r.name)}</span>
+            <span class="chip blue">Magpie: ${esc(r.magpieKeyName)}</span>
+            ${healthChip}
+          </div>
+          <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)} · ${rootGroupCount} groups · ${rootKeyCount} virtual keys${r.description ? ` · ${esc(r.description)}` : ""}</div>
+        </div>
+        <div style="min-width:125px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
+        <div class="actions" data-stop-prop="1">
+          <button class="btn xs" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
+          <button class="btn primary xs" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
+          <button class="btn xs" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
+        </div>
+      </div>${children.join("")}`;
+    });
+
+    const tot = spendOf({ spend: spendSummary });
+    const activeKeys = keys.filter((k) => !k.off).length;
 
     root.innerHTML = `
       <div class="summary-strip">
-        <span class="s-item">${winLabel} <b>${fmtUsd(totalB.cost)}</b></span>
-        <span class="s-item">Calls <b>${fmtNum(totalB.calls)}</b></span>
-        <span class="s-item">Keys <b>${activeKeys}/${keys.length}</b></span>
-        <span class="s-item">Groups <b>${projects.length}</b></span>
-        ${issuerCount ? `<span class="s-item">Issuer <b>${issuerCount}</b> (${childCount} child)</span>` : ""}
+        <span class="s-item">Roots <b>${roots.length}</b></span>
+        <span class="s-item">Groups <b>${groups.length}</b></span>
+        <span class="s-item">Virtual Keys <b>${activeKeys}/${keys.length}</b></span>
+        <span class="s-item">${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
       </div>
 
       <div class="toolbar">
         <div class="toolbar-group">
-          <div class="seg" id="key-type-seg">
-            <button data-v="all" class="${state.keyFilterType === "all" ? "active" : ""}">${esc(t("allTypes"))}</button>
-            <button data-v="static" class="${state.keyFilterType === "static" ? "active" : ""}">${esc(t("staticKeys"))}</button>
-            <button data-v="issuer" class="${state.keyFilterType === "issuer" ? "active" : ""}">${esc(t("issuerParents"))}</button>
-            <button data-v="child" class="${state.keyFilterType === "child" ? "active" : ""}">${esc(t("childKeys"))}</button>
-          </div>
-          <input id="key-search" class="input sm" style="width:230px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.keySearch)}">
+          <input id="key-search" class="input sm" style="width:260px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
         </div>
         <div class="toolbar-group">
           <button class="btn xs" id="btn-expand-all">${esc(t("expandAll"))}</button>
@@ -547,131 +514,102 @@
         </div>
       </div>
 
-      <div class="list">${treeHtml}</div>
+      <div class="list">${rootBlocks.join("")}</div>
     `;
 
-    document.querySelectorAll("#key-type-seg button").forEach((b) => {
-      b.onclick = () => {
-        state.keyFilterType = b.dataset.v;
-        renderTree(root);
-      };
-    });
     document.getElementById("key-search").oninput = (e) => {
-      state.keySearch = e.target.value;
+      state.search = e.target.value;
       renderTree(root);
     };
     document.getElementById("btn-expand-all").onclick = () => {
-      state.collapsedGroups.clear();
+      state.collapsed.clear();
       renderTree(root);
     };
     document.getElementById("btn-collapse-all").onclick = () => {
-      for (const g of filteredGroups) state.collapsedGroups.add(g.id);
+      for (const g of groups) state.collapsed.add(g.id);
       renderTree(root);
     };
 
-    root.querySelectorAll("[data-toggle-proj]").forEach((row) => {
+    root.querySelectorAll("[data-toggle-node]").forEach((row) => {
       row.onclick = (e) => {
         if (e.target.closest("[data-stop-prop]")) return;
-        const id = row.dataset.toggleProj;
-        if (state.collapsedGroups.has(id)) state.collapsedGroups.delete(id);
-        else state.collapsedGroups.add(id);
+        const id = row.dataset.toggleNode;
+        if (state.collapsed.has(id)) state.collapsed.delete(id);
+        else state.collapsed.add(id);
         renderTree(root);
+      };
+    });
+
+    root.querySelectorAll("[data-ract]").forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const r = roots.find((x) => x.id === btn.dataset.id);
+        if (btn.dataset.ract === "add-group") return openGroupModal(null, { rootId: r.id });
+        if (btn.dataset.ract === "add-key") return openKeyModal(null, { rootId: r.id });
+        if (btn.dataset.ract === "edit") return openRootModal(r);
+      };
+    });
+
+    root.querySelectorAll("[data-gact]").forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const g = groups.find((x) => x.id === btn.dataset.id);
+        if (!g) return;
+        const act = btn.dataset.gact;
+        if (act === "add-key") return openKeyModal(null, { rootId: g.rootId, groupId: g.id });
+        if (act === "add-sub") return openGroupModal(null, { rootId: g.rootId, parentGroupId: g.id });
+        if (act === "edit") return openGroupModal(g);
+        if (act === "toggle") {
+          try {
+            await api("PUT", `/groups/${encodeURIComponent(g.id)}`, { off: !g.off });
+            toast(g.off ? "Group resumed" : "Group paused");
+            await loadAll();
+          } catch (err) { toast(err.message, "err"); }
+          return;
+        }
+        if (act === "delete") {
+          if (!confirm(t("confirmDeleteGroup"))) return;
+          try {
+            await api("DELETE", `/groups/${encodeURIComponent(g.id)}`);
+            toast("Group removed");
+            await loadAll();
+          } catch (err) { toast(err.message, "err"); }
+        }
       };
     });
 
     root.querySelectorAll("[data-kact]").forEach((btn) => {
       btn.onclick = async (e) => {
         e.stopPropagation();
-        const id = btn.dataset.id;
-        const act = btn.dataset.kact;
-        const k = keyById.get(id);
+        const k = keys.find((x) => x.id === btn.dataset.id);
         if (!k) return;
+        const act = btn.dataset.kact;
         if (act === "connect") return openConnectModal(k);
-        if (act === "save-secret") return openSaveIssuerSecretModal(k);
-        if (act === "edit") return openEditKeyModal(k);
+        if (act === "edit") return openKeyModal(k);
         if (act === "toggle") {
           try {
-            await api("PUT", `/keys/${encodeURIComponent(id)}`, { enabled: Boolean(k.off) });
+            await api("PUT", `/keys/${encodeURIComponent(k.id)}`, { off: !k.off });
             toast(k.off ? "Key enabled" : "Key disabled");
             await loadAll();
-          } catch (err) {
-            toast(err.message, "err");
-          }
+          } catch (err) { toast(err.message, "err"); }
           return;
         }
         if (act === "rotate") {
           if (!confirm(t("confirmRotateKey"))) return;
           try {
-            const res = await api("POST", `/keys/${encodeURIComponent(id)}/rotate`, {});
+            const res = await api("POST", `/keys/${encodeURIComponent(k.id)}/rotate`, {});
             await loadAll();
             showSecretModal(k.name, res.secret);
-          } catch (err) {
-            toast(err.message, "err");
-          }
+          } catch (err) { toast(err.message, "err"); }
           return;
         }
         if (act === "delete") {
           if (!confirm(t("confirmDeleteKey"))) return;
           try {
-            await api("DELETE", `/keys/${encodeURIComponent(id)}`);
-            toast("Key removed");
+            await api("DELETE", `/keys/${encodeURIComponent(k.id)}`);
+            toast("Key deleted");
             await loadAll();
-          } catch (err) {
-            toast(err.message, "err");
-          }
-        }
-      };
-    });
-
-    root.querySelectorAll("[data-act]").forEach((btn) => {
-      btn.onclick = async (e) => {
-        e.stopPropagation();
-        const id = btn.dataset.id;
-        const act = btn.dataset.act;
-        const proj = projects.find((x) => x.id === id);
-        if (act === "edit-proj") return openProjectModal(proj);
-        if (act === "proj-add-key") return openCreateKeyModal(id);
-        if (act === "issue-child") return openIssueChildModal(id);
-        if (act === "proj-create-issuer") {
-          try {
-            const res = await api("POST", `/projects/${encodeURIComponent(id)}/create-issuer`, {});
-            await loadAll();
-            showSecretModal(res.key.name, res.secret, { isIssuer: true });
-          } catch (err) {
-            toast(err.message, "err");
-          }
-          return;
-        }
-        if (act === "proj-sync") {
-          try {
-            const res = await api("POST", `/projects/${encodeURIComponent(id)}/sync`, { includeLimit: false });
-            toast(`Synced ${res.updated.length}/${res.total} keys`);
-            await loadAll();
-          } catch (err) {
-            toast(err.message, "err");
-          }
-          return;
-        }
-        if (act === "proj-pause" || act === "proj-enable") {
-          try {
-            const enabled = act === "proj-enable";
-            const res = await api("POST", `/projects/${encodeURIComponent(id)}/toggle`, { enabled });
-            toast(`${enabled ? "Enabled" : "Paused"} ${res.updated.length} keys`);
-            await loadAll();
-          } catch (err) {
-            toast(err.message, "err");
-          }
-          return;
-        }
-        if (act === "proj-del") {
-          if (!confirm(t("confirmDeleteProject"))) return;
-          try {
-            await api("DELETE", `/projects/${encodeURIComponent(id)}`);
-            toast("Group deleted");
-            await loadAll();
-          } catch (err) {
-            toast(err.message, "err");
-          }
+          } catch (err) { toast(err.message, "err"); }
         }
       };
     });
@@ -680,43 +618,44 @@
   // ---- TAB: SETTINGS ----
   function renderSettings(root) {
     const s = state.data.settings || {};
-    const cliQuick = `npx magpie-keyhub login --gateway ${s.publicUrl || s.gatewayUrl || "https://magpie.example.com"} --admin-key <ADMIN_KEY>
-npx magpie-keyhub projects list
-npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-env .env`;
+    const cliQuick = `# Create dedicated Magpie 'keyhub' root key
+npx magpie-keyhub root init --name keyhub
+
+# Create a group & issue a virtual key into .env
+npx magpie-keyhub groups create Reader --slug reader --cost-week 100
+npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-env ~/Code/reader/.env`;
 
     root.innerHTML = `
       <div class="grid-2">
         <section class="panel">
-          <div class="panel-head"><h2>Magpie Management API</h2></div>
+          <div class="panel-head"><h2>KeyHub &amp; Magpie Connection</h2></div>
           <div class="form">
             <div class="field">
-              <label>Magpie Gateway Base URL (loopback)</label>
+              <label>Upstream Magpie URL (loopback)</label>
               <input class="input" id="set-gw" value="${esc(s.gatewayUrl || "")}" placeholder="http://127.0.0.1:3425">
             </div>
             <div class="field">
-              <label>Public / Client Base URL (for Copy Connect)</label>
-              <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="https://ai.example.com">
+              <label>KeyHub Proxy Public URL (for Copy Connect snippets)</label>
+              <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="http://127.0.0.1:3517">
+              <div class="hint">Clients send <code>kh_...</code> virtual keys to this endpoint's <code>/v1</code>; KeyHub swaps to the Root Magpie key and streams to Magpie loopback.</div>
             </div>
             <div class="field">
-              <label>Admin Gateway Key ${
+              <label>Magpie Admin Key ${
                 s.adminKeySource === "magpie-caller-keys"
                   ? `<span class="chip green">Auto-reused from Magpie (${esc(s.adminKeyName || s.adminKeyMasked)})</span>`
                   : s.hasAdminKey
                     ? `<span class="chip green">Configured (${esc(s.adminKeyMasked)})</span>`
                     : `<span class="chip amber">Not set</span>`
               }</label>
-              <input class="input" id="set-key" type="password" placeholder="${s.hasAdminKey ? "Optional override (leave blank to reuse Magpie's key)" : "mgp_..."}">
-              <div class="hint">Auto-discovers Magpie's own Admin Key from <code>${esc(state.data.configDir)}/caller-keys.json</code>.</div>
+              <input class="input" id="set-key" type="password" placeholder="Optional override (leave blank to reuse Magpie's key)">
             </div>
-            <div>
-              <button class="btn primary" id="btn-save-settings">${esc(t("saveSettings"))}</button>
-            </div>
+            <div><button class="btn primary" id="btn-save-settings">${esc(t("saveSettings"))}</button></div>
           </div>
         </section>
 
         <section class="panel">
           <div class="panel-head"><h2>CLI (magpie-keyhub)</h2><button class="btn xs" id="btn-copy-cli">${esc(t("copy"))}</button></div>
-          <div class="panel-sub">Same npm package provides a standalone CLI for terminal &amp; CI automation.</div>
+          <div class="panel-sub">LAN / K3s proxy mode: ${state.data.listenLan ? `<span class="chip green">Enabled (0.0.0.0)</span>` : `<span class="chip">Loopback only (127.0.0.1)</span>`}</div>
           <pre class="code-box">${esc(cliQuick)}</pre>
         </section>
       </div>
@@ -724,75 +663,47 @@ npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-
 
     document.getElementById("btn-copy-cli").onclick = () => copyText(cliQuick);
     document.getElementById("btn-save-settings").onclick = async () => {
-      const gatewayUrl = document.getElementById("set-gw").value.trim();
-      const publicUrl = document.getElementById("set-pub").value.trim();
-      const adminKeyRaw = document.getElementById("set-key").value.trim();
       try {
         const res = await api("PUT", "/settings", {
-          gatewayUrl,
-          publicUrl,
-          adminKey: adminKeyRaw || "__KEEP__",
+          gatewayUrl: document.getElementById("set-gw").value.trim(),
+          publicUrl: document.getElementById("set-pub").value.trim(),
+          adminKey: document.getElementById("set-key").value.trim() || "__KEEP__",
         });
-        if (res.ping?.ok) toast("Saved & connected to Magpie!");
-        else toast(`Saved, ping failed: ${res.ping?.error || "error"}`, "err");
+        toast(res.ping?.ok ? "Saved & connected!" : `Saved (${res.ping?.error || "offline"})`, res.ping?.ok ? "ok" : "err");
         await loadAll();
-      } catch (e) {
-        toast(e.message, "err");
-      }
+      } catch (e) { toast(e.message, "err"); }
     };
   }
 
   // ---- MODALS ----
-  function openProjectModal(proj) {
-    const isEdit = Boolean(proj);
-    const pol = proj?.policy || {};
-    const aliasText = Object.entries(pol.aliases || {}).map(([k, v]) => `${k}=${v}`).join("\n");
-    const issuers = (state.data?.keys || []).filter((k) => k.issues);
-
+  function openRootModal(existing) {
+    const isEdit = Boolean(existing);
+    const mKeys = state.data?.magpieKeys || [];
     openModal(
-      isEdit ? `Edit Group: ${proj.name}` : t("newProject"),
+      isEdit ? `Edit Root: ${existing.name}` : t("addRoot"),
       `<div class="form">
-        <div class="form-row">
-          <div class="field"><label>Name</label><input class="input" id="m-name" value="${esc(proj?.name || "")}" placeholder="Production Services"></div>
-          <div class="field"><label>Slug</label><input class="input" id="m-slug" value="${esc(proj?.slug || "")}" placeholder="prod"></div>
-        </div>
-        <div class="form-row">
-          <div class="field"><label>Key Prefix (auto-matches keys)</label><input class="input" id="m-prefix" value="${esc(proj?.keyPrefix ?? "")}" placeholder="prod/"></div>
-          <div class="field"><label>Color</label><input class="input" id="m-color" type="color" value="${esc(proj?.color || "#3b82f6")}" style="height:34px;padding:3px"></div>
-        </div>
-        <div class="field"><label>Description</label><input class="input" id="m-desc" value="${esc(proj?.description || "")}"></div>
-        <div class="field">
-          <label>Allowed Account Groups / Accounts (comma-separated, e.g. @prod-pool)</label>
-          <input class="input mono" id="m-accounts" value="${esc((pol.accounts || []).join(", "))}">
-          <div class="hint">Available: ${(state.data?.accountGroups || []).map((g) => `@${g.id}`).join(", ") || "none"}</div>
-        </div>
-        <div class="field">
-          <label>Allowed Models / Routing Groups (comma-separated, blank = all)</label>
-          <input class="input mono" id="m-models" value="${esc((pol.models || []).join(", "))}">
-        </div>
-        <div class="field">
-          <label>Model Aliases (one per line: alias=provider/model)</label>
-          <textarea class="textarea" id="m-aliases">${esc(aliasText)}</textarea>
-        </div>
+        <div class="field"><label>Root Display Name</label><input class="input" id="r-name" value="${esc(existing?.name || "keyhub")}" placeholder="keyhub"></div>
+        ${
+          !isEdit
+            ? `<div class="field">
+                <label>Upstream Magpie Gateway Key</label>
+                <select class="select" id="r-mk">
+                  <option value="">✨ Create a new dedicated key in Magpie (Recommended)</option>
+                  ${mKeys.map((k) => `<option value="${esc(k.id)}">${esc(k.name)} (${esc(k.masked || k.id)})</option>`).join("")}
+                </select>
+              </div>`
+            : ""
+        }
+        <div class="field"><label>Description</label><input class="input" id="r-desc" value="${esc(existing?.description || "")}" placeholder="Primary Magpie upstream key"></div>
         <div class="form-row">
           <div class="field">
-            <label>Default Budget Period</label>
-            <select class="select" id="m-period">
-              <option value="">None</option>
-              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${pol.limit?.period === p ? "selected" : ""}>${p}</option>`).join("")}
+            <label>Root Ceiling Period</label>
+            <select class="select" id="r-period">
+              <option value="">Unlimited</option>
+              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${existing?.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
             </select>
           </div>
-          <div class="field"><label>Default Budget (USD)</label><input class="input" id="m-cost" type="number" step="0.01" value="${esc(pol.limit?.cost || "")}"></div>
-        </div>
-        <div class="form-row">
-          <div class="field"><label>Max Concurrency</label><input class="input" id="m-conc" type="number" value="${esc(pol.maxConcurrency || 0)}"></div>
-          <div class="field">
-            <label>Linked Native Issuer Parent Key</label>
-            <select class="select" id="m-issuer">
-              <option value="">None</option>
-              ${issuers.map((k) => `<option value="${esc(k.id)}" ${proj?.issuerKeyId === k.id ? "selected" : ""}>${esc(k.name)} (${esc(k.masked || k.id)})</option>`).join("")}
-            </select>
-          </div>
+          <div class="field"><label>Root Ceiling (USD)</label><input class="input" id="r-cost" type="number" step="0.01" value="${esc(existing?.budget?.cost || "")}"></div>
         </div>
       </div>`,
       [
@@ -802,235 +713,190 @@ npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-
           cls: "primary",
           onClick: async () => {
             const payload = {
-              name: document.getElementById("m-name").value.trim(),
-              slug: document.getElementById("m-slug").value.trim() || undefined,
-              keyPrefix: document.getElementById("m-prefix").value.trim(),
-              color: document.getElementById("m-color").value,
-              description: document.getElementById("m-desc").value.trim(),
-              issuerKeyId: document.getElementById("m-issuer").value,
+              name: document.getElementById("r-name").value.trim(),
+              description: document.getElementById("r-desc").value.trim(),
+              budget: buildBudget(document.getElementById("r-period").value, document.getElementById("r-cost").value),
+            };
+            if (!isEdit) payload.magpieKeyId = document.getElementById("r-mk").value;
+            try {
+              if (isEdit) await api("PUT", `/roots/${encodeURIComponent(existing.id)}`, payload);
+              else await api("POST", "/roots", payload);
+              closeModal();
+              toast(isEdit ? "Root updated" : "Root ready");
+              await loadAll();
+            } catch (e) { toast(e.message, "err"); }
+          },
+        },
+      ],
+    );
+  }
+
+  function openGroupModal(existing, defaults = {}) {
+    const isEdit = Boolean(existing);
+    const roots = state.data?.roots || [];
+    const groups = (state.data?.groups || []).filter((g) => !existing || g.id !== existing.id);
+    const pol = existing?.policy || {};
+    const aliasText = Object.entries(pol.aliases || {}).map(([k, v]) => `${k}=${v}`).join("\n");
+
+    openModal(
+      isEdit ? `Edit Group: ${existing.name}` : t("newGroup"),
+      `<div class="form">
+        <div class="form-row">
+          <div class="field"><label>Name</label><input class="input" id="g-name" value="${esc(existing?.name || "")}" placeholder="Reader"></div>
+          <div class="field"><label>Slug</label><input class="input" id="g-slug" value="${esc(existing?.slug || "")}" placeholder="reader"></div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label>Root</label>
+            <select class="select" id="g-root">
+              ${roots.map((r) => `<option value="${esc(r.id)}" ${(existing?.rootId || defaults.rootId) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field">
+            <label>Parent Group (optional, for nesting)</label>
+            <select class="select" id="g-parent">
+              <option value="">Top-level under Root</option>
+              ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Owner (person/team, optional)</label><input class="input" id="g-owner" value="${esc(existing?.owner || "")}" placeholder="team-reader"></div>
+          <div class="field"><label>Purpose (prod/dev/eval/ci, optional)</label><input class="input" id="g-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
+        </div>
+        <div class="form-row">
+          <div class="field"><label>Description</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
+          <div class="field"><label>Color</label><input class="input" id="g-color" type="color" value="${esc(existing?.color || "#3b82f6")}" style="height:34px;padding:3px"></div>
+        </div>
+        <div class="field"><label>Allowed Models (comma-separated, blank = inherit all)</label><input class="input mono" id="g-models" value="${esc((pol.models || []).join(", "))}" placeholder="codex/gpt-6.3-astra, group/deepseek-v4-1-flash"></div>
+        <div class="field"><label>Model Aliases (alias=provider/model per line)</label><textarea class="textarea" id="g-aliases">${esc(aliasText)}</textarea></div>
+        <div class="form-row">
+          <div class="field">
+            <label>Shared Group Budget Period</label>
+            <select class="select" id="g-period">
+              <option value="">Unlimited</option>
+              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${pol.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
+            </select>
+          </div>
+          <div class="field"><label>Shared Group Budget (USD)</label><input class="input" id="g-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="100"></div>
+        </div>
+      </div>`,
+      [
+        { label: t("cancel"), onClick: closeModal },
+        {
+          label: isEdit ? t("save") : t("create"),
+          cls: "primary",
+          onClick: async () => {
+            const payload = {
+              name: document.getElementById("g-name").value.trim(),
+              slug: document.getElementById("g-slug").value.trim() || undefined,
+              rootId: document.getElementById("g-root").value,
+              parentGroupId: document.getElementById("g-parent").value,
+              owner: document.getElementById("g-owner").value.trim(),
+              purpose: document.getElementById("g-purpose").value.trim(),
+              description: document.getElementById("g-desc").value.trim(),
+              color: document.getElementById("g-color").value,
               policy: {
-                accounts: splitCsv(document.getElementById("m-accounts").value),
-                models: splitCsv(document.getElementById("m-models").value),
-                aliases: parseAliases(document.getElementById("m-aliases").value),
-                limit: buildLimit(document.getElementById("m-period").value, document.getElementById("m-cost").value),
-                maxConcurrency: Number(document.getElementById("m-conc").value) || 0,
+                models: splitCsv(document.getElementById("g-models").value),
+                aliases: parseAliases(document.getElementById("g-aliases").value),
+                budget: buildBudget(document.getElementById("g-period").value, document.getElementById("g-cost").value),
               },
             };
             try {
-              if (isEdit) await api("PUT", `/projects/${encodeURIComponent(proj.id)}`, payload);
-              else await api("POST", "/projects", payload);
+              if (isEdit) await api("PUT", `/groups/${encodeURIComponent(existing.id)}`, payload);
+              else await api("POST", "/groups", payload);
               closeModal();
               toast(isEdit ? "Group updated" : "Group created");
               await loadAll();
-            } catch (e) {
-              toast(e.message, "err");
-            }
+            } catch (e) { toast(e.message, "err"); }
           },
         },
       ],
     );
   }
 
-  function openCreateKeyModal(defaultProjectId = "") {
-    const projects = state.data?.projects || [];
-    openModal(
-      t("newKey"),
-      `<div class="form">
-        <div class="form-row">
-          <div class="field">
-            <label>Group (inherits policy template)</label>
-            <select class="select" id="k-proj">
-              <option value="">Unassigned</option>
-              ${projects.map((p) => `<option value="${esc(p.id)}" ${defaultProjectId === p.id ? "selected" : ""}>${esc(p.name)} (${esc(p.keyPrefix || p.slug)})</option>`).join("")}
-            </select>
-          </div>
-          <div class="field"><label>Key / Service Name</label><input class="input" id="k-name" placeholder="reader-api"></div>
-        </div>
-        <div class="form-row">
-          <div class="field">
-            <label>Budget Period</label>
-            <select class="select" id="k-period">
-              <option value="__inherit__">Inherit from Group</option>
-              <option value="">Unlimited</option>
-              <option value="day">day</option>
-              <option value="week">week</option>
-              <option value="month">month</option>
-              <option value="total">total</option>
-            </select>
-          </div>
-          <div class="field"><label>Budget (USD)</label><input class="input" id="k-cost" type="number" step="0.01" placeholder="30"></div>
-        </div>
-        <label class="check-row"><input type="checkbox" id="k-issues"> Enable as <strong>Native Issuer Parent</strong> (issues 1m–30d child keys sharing its budget)</label>
-      </div>`,
-      [
-        { label: t("cancel"), onClick: closeModal },
-        {
-          label: t("create"),
-          cls: "primary",
-          onClick: async () => {
-            const projectId = document.getElementById("k-proj").value;
-            const name = document.getElementById("k-name").value.trim();
-            const periodSel = document.getElementById("k-period").value;
-            const costVal = document.getElementById("k-cost").value;
-            const issues = document.getElementById("k-issues").checked;
-            const proj = projects.find((p) => p.id === projectId);
-            const body = { name, projectId: projectId || undefined, issues };
-            if (periodSel !== "__inherit__") {
-              body.policy = { ...(proj?.policy || {}), limit: buildLimit(periodSel, costVal) };
-            }
-            try {
-              const res = await api("POST", "/keys", body);
-              closeModal();
-              await loadAll();
-              showSecretModal(res.key?.name || name, res.secret, { isIssuer: issues });
-            } catch (e) {
-              toast(e.message, "err");
-            }
-          },
-        },
-      ],
-    );
-  }
+  function openKeyModal(existing, defaults = {}) {
+    const isEdit = Boolean(existing);
+    const roots = state.data?.roots || [];
+    const groups = state.data?.groups || [];
+    const pol = existing?.policy || {};
 
-  function openEditKeyModal(k) {
-    const projects = state.data?.projects || [];
     openModal(
-      `Edit Key: ${k.name}`,
+      isEdit ? `Edit Key: ${existing.name}` : t("newKey"),
       `<div class="form">
         <div class="form-row">
-          <div class="field"><label>Name</label><input class="input" id="ek-name" value="${esc(k.name)}"></div>
+          <div class="field"><label>Key / Service Name</label><input class="input" id="k-name" value="${esc(existing?.name || "")}" placeholder="reader-k3s"></div>
           <div class="field">
             <label>Group</label>
-            <select class="select" id="ek-proj">
-              <option value="">Unassigned</option>
-              ${projects.map((p) => `<option value="${esc(p.id)}" ${k.projectId === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
+            <select class="select" id="k-group">
+              <option value="">Directly under Root</option>
+              ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.groupId || defaults.groupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
             </select>
           </div>
         </div>
-        <div class="field"><label>Accounts / Account Groups (comma-separated)</label><input class="input mono" id="ek-accounts" value="${esc((k.accounts || []).join(", "))}"></div>
-        <div class="field"><label>Allowed Models (comma-separated)</label><input class="input mono" id="ek-models" value="${esc((k.models || []).join(", "))}"></div>
+        <div class="form-row">
+          <div class="field"><label>Owner (optional)</label><input class="input" id="k-owner" value="${esc(existing?.owner || "")}" placeholder="alice"></div>
+          <div class="field"><label>Purpose (prod/dev/eval/ci/personal)</label><input class="input" id="k-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
+        </div>
         <div class="form-row">
           <div class="field">
-            <label>Budget Period</label>
-            <select class="select" id="ek-period">
-              <option value="">Unlimited</option>
-              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${k.limit?.period === p ? "selected" : ""}>${p}</option>`).join("")}
+            <label>Key Budget Period</label>
+            <select class="select" id="k-period">
+              <option value="">No key cap (uses group cap)</option>
+              ${["day", "week", "month", "total"].map((p) => `<option value="${p}" ${pol.budget?.period === p ? "selected" : ""}>${p}</option>`).join("")}
             </select>
           </div>
-          <div class="field"><label>Budget (USD)</label><input class="input" id="ek-cost" type="number" step="0.01" value="${esc(k.limit?.cost || "")}"></div>
+          <div class="field"><label>Key Budget (USD)</label><input class="input" id="k-cost" type="number" step="0.01" value="${esc(pol.budget?.cost || "")}" placeholder="30"></div>
         </div>
-        <label class="check-row"><input type="checkbox" id="ek-issues" ${k.issues ? "checked" : ""}> Enable Native Issuer (<code>issuer-key</code>)</label>
-      </div>`,
-      [
-        { label: t("cancel"), onClick: closeModal },
-        {
-          label: t("save"),
-          cls: "primary",
-          onClick: async () => {
-            try {
-              await api("PUT", `/keys/${encodeURIComponent(k.id)}`, {
-                name: document.getElementById("ek-name").value.trim(),
-                projectId: document.getElementById("ek-proj").value,
-                accounts: splitCsv(document.getElementById("ek-accounts").value),
-                models: splitCsv(document.getElementById("ek-models").value),
-                limit: buildLimit(document.getElementById("ek-period").value, document.getElementById("ek-cost").value),
-                issues: document.getElementById("ek-issues").checked,
-              });
-              closeModal();
-              toast("Key updated");
-              await loadAll();
-            } catch (e) {
-              toast(e.message, "err");
-            }
-          },
-        },
-      ],
-    );
-  }
-
-  function openIssueChildModal(parentKeyId) {
-    const parent = (state.data?.keys || []).find((k) => k.id === parentKeyId);
-    const hasSaved = Boolean(parent?.hasStoredIssuerSecret || state.data?.mock || state.staticDemo);
-    openModal(
-      `Issue Child Key (under ${parent?.name || parentKeyId})`,
-      `<div class="form">
-        <div class="panel-sub">Child keys inherit parent limits &amp; permissions dynamically. Spending counts against both child cap &amp; parent Issuer budget. Max TTL: 30d (720h).</div>
-        <div class="form-row">
-          <div class="field"><label>Child Key Name</label><input class="input" id="ic-name" placeholder="sandbox-run-1"></div>
-          <div class="field">
-            <label>TTL (1m – 720h / 30d)</label>
-            <select class="select" id="ic-ttl">
-              <option value="1h">1 hour</option>
-              <option value="6h">6 hours</option>
-              <option value="24h" selected>24 hours</option>
-              <option value="168h">7 days (168h)</option>
-              <option value="720h">30 days (720h max)</option>
-            </select>
-          </div>
-        </div>
-        <div class="form-row">
-          <div class="field"><label>Child Cap (USD, optional)</label><input class="input" id="ic-cost" type="number" step="0.01" placeholder="10"></div>
-          <div class="field"><label>Narrow Models (optional)</label><input class="input mono" id="ic-models" placeholder="codex/gpt-6.3-astra"></div>
-        </div>
+        <div class="field"><label>Narrow Models (optional, blank = inherit group)</label><input class="input mono" id="k-models" value="${esc((pol.models || []).join(", "))}"></div>
         ${
-          hasSaved
-            ? `<div class="chip green">Auto-using Magpie's parent Issuer secret</div>`
-            : `<div class="field"><label>Parent Issuer Secret</label><input class="input" id="ic-secret" type="password" placeholder="sk-magpie-key-..."></div>`
+          !isEdit
+            ? `<div class="form-row">
+                <div class="field"><label>Expiration TTL (blank = permanent)</label><input class="input mono" id="k-ttl" placeholder="e.g. 24h, 7d, 30d"></div>
+                <div class="field"><label>Import Custom Secret (optional, leave blank to generate kh_…)</label><input class="input" id="k-secret" type="password" placeholder="Leave blank for fresh kh_ key"></div>
+              </div>`
+            : ""
         }
       </div>`,
       [
         { label: t("cancel"), onClick: closeModal },
         {
-          label: t("issueChild"),
-          cls: "purple",
-          onClick: async () => {
-            const name = document.getElementById("ic-name").value.trim();
-            const ttl = document.getElementById("ic-ttl").value;
-            const cost = Number(document.getElementById("ic-cost").value) || 0;
-            const models = splitCsv(document.getElementById("ic-models").value);
-            const parentSecret = document.getElementById("ic-secret")?.value?.trim() || "";
-            try {
-              const res = await api("POST", `/keys/${encodeURIComponent(parentKeyId)}/issue`, {
-                name,
-                ttl,
-                cost,
-                models,
-                parentSecret,
-              });
-              closeModal();
-              await loadAll();
-              showSecretModal(res.issued.name, res.issued.key, { expires: res.issued.expires });
-            } catch (e) {
-              toast(e.message, "err");
-            }
-          },
-        },
-      ],
-    );
-  }
-
-  function openSaveIssuerSecretModal(k) {
-    openModal(
-      `Save Issuer Secret: ${k.name}`,
-      `<div class="form">
-        <div class="field"><label>Parent Key Secret</label><input class="input" id="ss-val" type="password" placeholder="sk-magpie-key-..."></div>
-      </div>`,
-      [
-        { label: t("cancel"), onClick: closeModal },
-        {
-          label: t("save"),
+          label: isEdit ? t("save") : t("create"),
           cls: "primary",
           onClick: async () => {
-            try {
-              await api("POST", `/keys/${encodeURIComponent(k.id)}/issuer-secret`, {
-                secret: document.getElementById("ss-val").value.trim(),
-              });
-              closeModal();
-              toast("Issuer secret saved");
-              await loadAll();
-            } catch (e) {
-              toast(e.message, "err");
+            const groupId = document.getElementById("k-group").value;
+            const grp = groups.find((g) => g.id === groupId);
+            const rootId = grp?.rootId || defaults.rootId || roots[0]?.id || "";
+            const payload = {
+              name: document.getElementById("k-name").value.trim(),
+              rootId,
+              groupId,
+              owner: document.getElementById("k-owner").value.trim(),
+              purpose: document.getElementById("k-purpose").value.trim(),
+              policy: {
+                models: splitCsv(document.getElementById("k-models").value),
+                budget: buildBudget(document.getElementById("k-period").value, document.getElementById("k-cost").value),
+              },
+            };
+            if (!isEdit) {
+              const ttl = document.getElementById("k-ttl").value.trim();
+              const secret = document.getElementById("k-secret").value.trim();
+              if (ttl) payload.ttl = ttl;
+              if (secret) payload.secret = secret;
             }
+            try {
+              if (isEdit) {
+                await api("PUT", `/keys/${encodeURIComponent(existing.id)}`, payload);
+                closeModal();
+                toast("Key updated");
+                await loadAll();
+              } else {
+                const res = await api("POST", "/keys", payload);
+                closeModal();
+                await loadAll();
+                showSecretModal(res.key.name, res.secret);
+              }
+            } catch (e) { toast(e.message, "err"); }
           },
         },
       ],
@@ -1038,13 +904,11 @@ npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-
   }
 
   function openConnectModal(k, plainSecret = "") {
-    const base = (state.data?.settings?.publicUrl || state.data?.settings?.gatewayUrl || "https://magpie.example.com").replace(/\/+$/, "");
+    const base = (state.data?.settings?.publicUrl || "http://127.0.0.1:3517").replace(/\/+$/, "");
     const v1 = base.endsWith("/v1") ? base : `${base}/v1`;
-    const secretVal = plainSecret || "<YOUR_MAGPIE_KEY>";
-    const sampleModel = Object.keys(k.aliases || {})[0] || (k.models && k.models[0]) || "gpt-5.4";
-
+    const secretVal = plainSecret || "<YOUR_KEYHUB_KEY>";
     const envSnippet = `OPENAI_BASE_URL=${v1}\nOPENAI_API_KEY=${secretVal}\nANTHROPIC_BASE_URL=${base}\nANTHROPIC_AUTH_TOKEN=${secretVal}`;
-    const curlSnippet = `curl ${v1}/chat/completions \\\n  -H "Authorization: Bearer ${secretVal}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"${sampleModel}","messages":[{"role":"user","content":"Hello"}]}'`;
+    const curlSnippet = `curl ${v1}/chat/completions \\\n  -H "Authorization: Bearer ${secretVal}" \\\n  -H "Content-Type: application/json" \\\n  -d '{"model":"gpt-6.3-astra","messages":[{"role":"user","content":"Hello"}]}'`;
 
     openModal(
       `Connect: ${k.name}`,
@@ -1066,13 +930,11 @@ npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-
     document.getElementById("cp-curl").onclick = () => copyText(curlSnippet);
   }
 
-  function showSecretModal(name, secret, { isIssuer = false, expires = "" } = {}) {
+  function showSecretModal(name, secret) {
     openModal(
       `Key Ready: ${name}`,
       `<div class="secret-alert">
         <strong>${esc(t("secretNotice"))}</strong>
-        ${expires ? `<div class="muted">Expires: ${esc(fmtTime(expires))} (${esc(fmtRemaining(expires))})</div>` : ""}
-        ${isIssuer ? `<div class="muted">Issuer secret is available server-side to issue child keys directly.</div>` : ""}
         <pre class="code-box">${esc(secret || "(not returned)")}</pre>
       </div>`,
       [
@@ -1082,52 +944,30 @@ npx magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-
     );
   }
 
-  function splitCsv(s) {
-    return String(s || "").split(/[,\n]+/).map((x) => x.trim()).filter(Boolean);
-  }
+  function splitCsv(s) { return String(s || "").split(/[,\n]+/).map((x) => x.trim()).filter(Boolean); }
   function parseAliases(s) {
     const out = {};
     for (const line of String(s || "").split("\n")) {
       const idx = line.indexOf("=");
-      if (idx > 0) {
-        const k = line.slice(0, idx).trim();
-        const v = line.slice(idx + 1).trim();
-        if (k && v) out[k] = v;
-      }
+      if (idx > 0) { const k = line.slice(0, idx).trim(); const v = line.slice(idx + 1).trim(); if (k && v) out[k] = v; }
     }
     return out;
   }
-  function buildLimit(period, costRaw) {
+  function buildBudget(period, costRaw) {
     const cost = Number(costRaw) || 0;
-    if (!period || cost <= 0) return null;
-    return { period, cost };
+    return period && cost > 0 ? { period, cost } : null;
   }
 
-  document.querySelectorAll(".nav-item").forEach((b) => {
-    b.onclick = () => switchTab(b.dataset.tab);
-  });
+  document.querySelectorAll(".nav-item").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
   document.getElementById("btn-refresh").onclick = loadAll;
-  document.getElementById("btn-new-project").onclick = () => openProjectModal(null);
-  document.getElementById("btn-quick-create").onclick = () => openCreateKeyModal("");
-  document.getElementById("days-select").onchange = (e) => {
-    state.days = Number(e.target.value);
-    renderTab();
-  };
-  document.getElementById("btn-lang").onclick = () => {
-    state.lang = state.lang === "zh" ? "en" : "zh";
-    safeSetStorage("keyhub_lang", state.lang);
-    renderChrome();
-    renderTab();
-  };
-  document.getElementById("btn-theme").onclick = () => {
-    state.theme = state.theme === "dark" ? "light" : "dark";
-    safeSetStorage("keyhub_theme", state.theme);
-    renderChrome();
-  };
+  document.getElementById("btn-new-root").onclick = () => openRootModal(null);
+  document.getElementById("btn-new-group").onclick = () => openGroupModal(null);
+  document.getElementById("btn-quick-create").onclick = () => openKeyModal(null);
+  document.getElementById("days-select").onchange = (e) => { state.window = e.target.value; renderTab(); };
+  document.getElementById("btn-lang").onclick = () => { state.lang = state.lang === "zh" ? "en" : "zh"; safeSet("keyhub_lang", state.lang); renderChrome(); renderTab(); };
+  document.getElementById("btn-theme").onclick = () => { state.theme = state.theme === "dark" ? "light" : "dark"; safeSet("keyhub_theme", state.theme); renderChrome(); };
   document.getElementById("modal-close").onclick = closeModal;
-  document.getElementById("modal-backdrop").onclick = (e) => {
-    if (e.target.id === "modal-backdrop") closeModal();
-  };
+  document.getElementById("modal-backdrop").onclick = (e) => { if (e.target.id === "modal-backdrop") closeModal(); };
 
   applyThemeAndLang();
   loadAll();
