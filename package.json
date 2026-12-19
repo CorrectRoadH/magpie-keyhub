@@ -5,7 +5,7 @@
   "type": "module",
   "main": "./index.mjs",
   "bin": {
-    "magpie-keyhub": "./cli/index.mjs"
+    "magpie-keyhub": "cli/index.mjs"
   },
   "files": [
     "index.mjs",
