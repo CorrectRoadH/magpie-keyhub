@@ -250,6 +250,21 @@ describe("HTTP Server API, CSP & Native Issuer flow", () => {
       const unauth = await fetch(`${svc.url}api/state`);
       assert.equal(unauth.status, 401);
 
+      // Sandboxed iframe CORS preflight (Origin: null) must succeed with CORS headers
+      const preflight = await fetch(`${svc.url}api/state`, {
+        method: "OPTIONS",
+        headers: { Origin: "null", "Access-Control-Request-Headers": "x-keyhub-token" },
+      });
+      assert.equal(preflight.status, 204);
+      assert.equal(preflight.headers.get("access-control-allow-origin"), "null");
+      assert.match(preflight.headers.get("access-control-allow-headers") || "", /X-KeyHub-Token/i);
+
+      const sandboxState = await fetch(`${svc.url}api/state`, {
+        headers: { Origin: "null", "x-keyhub-token": svc.token },
+      });
+      assert.equal(sandboxState.status, 200);
+      assert.equal(sandboxState.headers.get("access-control-allow-origin"), "null");
+
       const headers = { "x-keyhub-token": svc.token, "Content-Type": "application/json" };
 
       // Create project
@@ -281,6 +296,38 @@ describe("HTTP Server API, CSP & Native Issuer flow", () => {
       const childData = await childRes.json();
       assert.equal(childData.issued.issuer, issData.key.id);
       assert.ok(childData.issued.key.startsWith("mgp_child_"));
+    } finally {
+      await svc.close();
+      await fake.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("auto-discovers Magpie's own Admin Key from caller-keys.json with zero manual config", async () => {
+    const dir = makeTempDir();
+    const fake = await startFakeMagpie();
+    fs.writeFileSync(
+      path.join(dir, "caller-keys.json"),
+      JSON.stringify([
+        { id: "k_regular", name: "regular", secret: "mgp_regular", off: false },
+        { id: "k_admin", name: "ai-key-admin", secret: fake.adminKey, admin: "any", off: false },
+      ]),
+    );
+    const svc = await startServer({
+      port: 0,
+      configDir: dir,
+      gateway: fake.url,
+      returnServer: true,
+    });
+    try {
+      const res = await fetch(`${svc.url}api/state`, {
+        headers: { "x-keyhub-token": svc.token },
+      });
+      assert.equal(res.status, 200);
+      const data = await res.json();
+      assert.equal(data.connected, true);
+      assert.equal(data.settings.adminKeySource, "magpie-caller-keys");
+      assert.equal(data.settings.adminKeyName, "ai-key-admin");
     } finally {
       await svc.close();
       await fake.close();

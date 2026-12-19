@@ -134,10 +134,25 @@
     },
   };
 
+  const safeGetStorage = (k) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  };
+  const safeSetStorage = (k, v) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      // sandboxed opaque origin has no localStorage
+    }
+  };
+
   const params = new URLSearchParams(location.search);
   const state = {
-    lang: params.get("lang")?.startsWith("en") ? "en" : (params.get("lang")?.startsWith("zh") ? "zh" : (localStorage.getItem("keyhub_lang") || "zh")),
-    theme: params.get("theme") || localStorage.getItem("keyhub_theme") || "dark",
+    lang: params.get("lang")?.startsWith("en") ? "en" : (params.get("lang")?.startsWith("zh") ? "zh" : (safeGetStorage("keyhub_lang") || "zh")),
+    theme: params.get("theme") || safeGetStorage("keyhub_theme") || "dark",
     tab: params.get("tab") || "overview",
     days: 7,
     data: null,
@@ -914,9 +929,19 @@ magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-env 
               <input class="input" id="set-pub" value="${esc(s.publicUrl || "")}" placeholder="https://ai.example.com">
             </div>
             <div class="field">
-              <label>Admin Gateway Key ${s.hasAdminKey ? `<span class="chip green">Configured (${esc(s.adminKeyMasked)})</span>` : `<span class="chip amber">Not set</span>`}</label>
-              <input class="input" id="set-key" type="password" placeholder="${s.hasAdminKey ? "Leave blank to keep existing admin key" : "mgp_..."}">
-              <div class="hint">Stored in <code>${esc(state.data.configDir)}/keyhub/settings.json</code> (mode 0600). Used server-side only.</div>
+              <label>Admin Gateway Key ${
+                s.adminKeySource === "magpie-caller-keys"
+                  ? `<span class="chip green">Auto-reused from Magpie (${esc(s.adminKeyName || s.adminKeyMasked)})</span>`
+                  : s.hasAdminKey
+                    ? `<span class="chip green">Configured (${esc(s.adminKeyMasked)})</span>`
+                    : `<span class="chip amber">Not set</span>`
+              }</label>
+              <input class="input" id="set-key" type="password" placeholder="${s.hasAdminKey ? "Optional override (leave blank to keep using Magpie's key)" : "mgp_..."}">
+              <div class="hint">${
+                s.adminKeySource === "magpie-caller-keys"
+                  ? `Automatically reusing Magpie's own Admin Key from <code>${esc(state.data.configDir)}/caller-keys.json</code> — no duplicate key needed.`
+                  : `Stored in <code>${esc(state.data.configDir)}/keyhub/settings.json</code> (mode 0600). Leave blank to auto-reuse Magpie's own Admin Key.`
+              }</div>
             </div>
             <div>
               <button class="btn primary" id="btn-save-settings">${esc(t("saveSettings"))}</button>
@@ -1369,13 +1394,13 @@ magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-env 
   };
   document.getElementById("btn-lang").onclick = () => {
     state.lang = state.lang === "zh" ? "en" : "zh";
-    localStorage.setItem("keyhub_lang", state.lang);
+    safeSetStorage("keyhub_lang", state.lang);
     renderChrome();
     renderTab();
   };
   document.getElementById("btn-theme").onclick = () => {
     state.theme = state.theme === "dark" ? "light" : "dark";
-    localStorage.setItem("keyhub_theme", state.theme);
+    safeSetStorage("keyhub_theme", state.theme);
     renderChrome();
   };
   document.getElementById("modal-close").onclick = closeModal;

@@ -10,6 +10,8 @@ import {
   DEFAULT_PORT,
   IssuerSecretStore,
   SettingsStore,
+  discoverMagpieAdminKey,
+  discoverMagpieKeySecret,
   maskSecret,
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
@@ -67,9 +69,23 @@ function readBody(req, maxBytes = 1024 * 1024) {
   });
 }
 
-function sendJson(res, status, data) {
+function corsHeaders(req) {
+  const origin = req?.headers?.origin;
+  if (!origin) return {};
+  return {
+    "Access-Control-Allow-Origin": origin === "null" ? "null" : origin,
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, X-KeyHub-Token",
+    "Access-Control-Max-Age": "600",
+    Vary: "Origin",
+  };
+}
+
+function sendJson(res, status, data, req) {
+  const r = req || res._keyhubReq;
   const body = JSON.stringify(data);
   res.writeHead(status, {
+    ...corsHeaders(r),
     "Content-Type": "application/json; charset=utf-8",
     "Cache-Control": "no-store",
     "Content-Length": Buffer.byteLength(body),
@@ -77,12 +93,17 @@ function sendJson(res, status, data) {
   res.end(body);
 }
 
-function sendError(res, err) {
+function sendError(res, err, req) {
   const status = err?.status >= 400 && err?.status < 600 ? err.status : 500;
-  sendJson(res, status, {
-    error: err?.message || "Internal server error",
+  sendJson(
+    res,
     status,
-  });
+    {
+      error: err?.message || "Internal server error",
+      status,
+    },
+    req || res._keyhubReq,
+  );
 }
 
 function securityHeaders(isHtml = false) {
@@ -108,11 +129,27 @@ export async function startServer(opts = {}) {
   const settingsStore = new SettingsStore(configDir, {
     gatewayUrl: candidates[0] || "http://127.0.0.1:3425",
     adminKey: opts.adminKey || process.env.MAGPIE_ADMIN_KEY || "",
-    publicUrl: opts.publicUrl || process.env.KEYHUB_PUBLIC_URL || "",
+    publicUrl: opts.publicUrl || process.env.KEYHUB_PUBLIC_URL || process.env.MAGPIE_PUBLIC_URL || "",
   });
   const projectStore = new ProjectStore(configDir);
   const issuerSecrets = new IssuerSecretStore(configDir);
   const usageReader = new UsageReader(configDir, { usageFile: opts.usageFile });
+
+  const resolveAdminAuth = () => {
+    const s = settingsStore.read();
+    if (s.adminKey) {
+      return { secret: s.adminKey, source: "settings", name: "Configured Key" };
+    }
+    const auto = discoverMagpieAdminKey(configDir);
+    if (auto) {
+      return { secret: auto.secret, source: "magpie-caller-keys", name: auto.name };
+    }
+    return { secret: "", source: "none", name: "" };
+  };
+
+  const resolveIssuerSecret = (keyId) => {
+    return discoverMagpieKeySecret(configDir, keyId) || issuerSecrets.get(keyId);
+  };
 
   const mock = mockMode ? createMockBackend() : null;
   if (mock && projectStore.list().length === 0) {
@@ -131,13 +168,14 @@ export async function startServer(opts = {}) {
   const getClient = () => {
     if (mock) return mock.client;
     const s = settingsStore.read();
+    const auth = resolveAdminAuth();
     return new MagpieClient({
       baseUrl: s.gatewayUrl || candidates[0] || "http://127.0.0.1:3425",
-      adminKey: s.adminKey,
+      adminKey: auth.secret,
     });
   };
 
-  const getUsageRecords = () => (mock ? mock.readUsageRecords() : usageReader.readRecords());
+  const getUsageRecords = (days = 7) => (mock ? mock.readUsageRecords() : usageReader.readRecords({ days }));
 
   const loadSnapshot = async () => {
     const projects = projectStore.list();
@@ -178,7 +216,7 @@ export async function startServer(opts = {}) {
         projectId: proj?.id || "",
         projectName: proj?.name || "",
         projectColor: proj?.color || "",
-        hasStoredIssuerSecret: savedSecretIds.has(k.id),
+        hasStoredIssuerSecret: Boolean(savedSecretIds.has(k.id) || discoverMagpieKeySecret(configDir, k.id)),
       };
     });
 
@@ -202,7 +240,7 @@ export async function startServer(opts = {}) {
           activeKeys: activeKeys.length,
           staticKeys: staticKeys.length,
           childKeys: childKeys.length,
-          hasIssuerSecret: Boolean(p.issuerKeyId && savedSecretIds.has(p.issuerKeyId)),
+          hasIssuerSecret: Boolean(p.issuerKeyId && (savedSecretIds.has(p.issuerKeyId) || discoverMagpieKeySecret(configDir, p.issuerKeyId))),
         },
         issuerKey: issuerKey
           ? {
@@ -218,6 +256,7 @@ export async function startServer(opts = {}) {
       };
     });
 
+    const auth = resolveAdminAuth();
     return {
       mock: mockMode,
       connected,
@@ -226,8 +265,10 @@ export async function startServer(opts = {}) {
       settings: {
         gatewayUrl: settings.gatewayUrl,
         publicUrl: settings.publicUrl || settings.gatewayUrl,
-        hasAdminKey: Boolean(settings.adminKey),
-        adminKeyMasked: maskSecret(settings.adminKey),
+        hasAdminKey: Boolean(auth.secret),
+        adminKeySource: auth.source,
+        adminKeyName: auth.name,
+        adminKeyMasked: maskSecret(auth.secret),
       },
       projects: enrichedProjects,
       keys: enrichedKeys,
@@ -239,6 +280,7 @@ export async function startServer(opts = {}) {
   };
 
   const server = http.createServer(async (req, res) => {
+    res._keyhubReq = req;
     try {
       const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
       const pathname = url.pathname;
@@ -249,43 +291,49 @@ export async function startServer(opts = {}) {
         return sendJson(res, 200, { ok: true, service: "magpie-keyhub", mock: mockMode });
       }
 
-      // API routes require token
+      // API routes: handle CORS preflight (sandbox allow-scripts uses Origin: null)
       if (pathname.startsWith("/api/")) {
+        if (method === "OPTIONS") {
+          res.writeHead(204, { ...corsHeaders(req), "Cache-Control": "no-store" });
+          return res.end();
+        }
         const provided =
           req.headers["x-keyhub-token"] ||
           (req.headers.authorization?.startsWith("Bearer ") ? req.headers.authorization.slice(7).trim() : "");
         if (provided !== pageToken) {
-          return sendJson(res, 401, { error: "Unauthorized: invalid or missing KeyHub token" });
+          return sendJson(res, 401, { error: "Unauthorized: invalid or missing KeyHub token" }, req);
         }
 
         // ---- State & Settings ----
         if (method === "GET" && pathname === "/api/state") {
           const snapshot = await loadSnapshot();
-          const days = parseInt(url.searchParams.get("days") || "7", 10) || 7;
-          const usage = summarizeUsage(getUsageRecords(), {
+          const days = parseInt(url.searchParams.get("days") || "7", 10);
+          const effectiveDays = Number.isNaN(days) ? 7 : days;
+          const usage = summarizeUsage(getUsageRecords(effectiveDays), {
             keys: snapshot.keys,
             projects: snapshot.projects,
-            days,
+            days: effectiveDays,
             limit: 120,
           });
-          return sendJson(res, 200, { ...snapshot, usage });
+          return sendJson(res, 200, { ...snapshot, usage }, req);
         }
 
         if (method === "GET" && pathname === "/api/usage") {
           const snapshot = await loadSnapshot();
           const days = parseInt(url.searchParams.get("days") || "7", 10);
+          const effectiveDays = Number.isNaN(days) ? 7 : days;
           const projectId = url.searchParams.get("projectId") || "";
           const keyId = url.searchParams.get("keyId") || "";
           const limit = Math.min(500, parseInt(url.searchParams.get("limit") || "150", 10) || 150);
-          const usage = summarizeUsage(getUsageRecords(), {
+          const usage = summarizeUsage(getUsageRecords(effectiveDays), {
             keys: snapshot.keys,
             projects: snapshot.projects,
-            days: Number.isNaN(days) ? 7 : days,
+            days: effectiveDays,
             projectId,
             keyId,
             limit,
           });
-          return sendJson(res, 200, usage);
+          return sendJson(res, 200, usage, req);
         }
 
         if (method === "PUT" && pathname === "/api/settings") {
@@ -299,12 +347,15 @@ export async function startServer(opts = {}) {
           } catch (err) {
             pingResult = { ok: false, error: err.message };
           }
+          const auth = resolveAdminAuth();
           return sendJson(res, 200, {
             settings: {
               gatewayUrl: next.gatewayUrl,
               publicUrl: next.publicUrl || next.gatewayUrl,
-              hasAdminKey: Boolean(next.adminKey),
-              adminKeyMasked: maskSecret(next.adminKey),
+              hasAdminKey: Boolean(auth.secret),
+              adminKeySource: auth.source,
+              adminKeyName: auth.name,
+              adminKeyMasked: maskSecret(auth.secret),
             },
             ping: pingResult,
           });
@@ -494,12 +545,17 @@ export async function startServer(opts = {}) {
           }
 
           if (action === "issue") {
-            const parentSecret = String(body.parentSecret || "").trim() || issuerSecrets.get(kid);
+            const parentSecret = String(body.parentSecret || "").trim() || resolveIssuerSecret(kid);
             if (!parentSecret && !mockMode) {
-              return sendJson(res, 400, {
-                error:
-                  "Issuer parent secret is required. Save the parent secret in KeyHub or pass parentSecret in the request.",
-              });
+              return sendJson(
+                res,
+                400,
+                {
+                  error:
+                    "Issuer parent secret is required. Save the parent secret in KeyHub or pass parentSecret in the request.",
+                },
+                req,
+              );
             }
             const issued = await client.issueChildKey(parentSecret, {
               name: body.name || "",

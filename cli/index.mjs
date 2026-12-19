@@ -11,6 +11,8 @@ import { fileURLToPath } from "node:url";
 import {
   IssuerSecretStore,
   SettingsStore,
+  discoverMagpieAdminKey,
+  discoverMagpieKeySecret,
   maskSecret,
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
@@ -192,9 +194,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
 
   const makeClient = () => {
     const s = settingsStore.read();
+    const auto = !s.adminKey ? discoverMagpieAdminKey(configDir) : null;
     return new MagpieClient({
       baseUrl: flagStr(flags, "gateway") || s.gatewayUrl || candidates[0],
-      adminKey: flagStr(flags, "admin-key") || s.adminKey,
+      adminKey: flagStr(flags, "admin-key") || s.adminKey || auto?.secret || "",
     });
   };
 
@@ -460,7 +463,8 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     if (sub === "issue") {
       const parentId = positionals[2];
       if (!parentId) throw new Error("Usage: magpie-keyhub keys issue <parent-id> --name <n> --ttl <24h>");
-      const parentSecret = flagStr(flags, "parent-secret") || issuerSecrets.get(parentId);
+      const parentSecret =
+        flagStr(flags, "parent-secret") || discoverMagpieKeySecret(configDir, parentId) || issuerSecrets.get(parentId);
       if (!parentSecret) {
         throw new Error(`No saved secret for Issuer key "${parentId}". Pass --parent-secret <key>`);
       }
