@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Magpie KeyHub — AxonHub-style Project, Key Group &amp; Issuer Console for Magpie</title>
+  <meta name="description" content="Zero-dependency Magpie Page Plugin + CLI: organize API keys into Projects, manage native Issuer short-lived child keys, inspect KV Cache &amp; spend traces with zero extra proxy hop.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23111827'/%3E%3Ccircle cx='48' cy='58' r='18' fill='none' stroke='%2338bdf8' stroke-width='10'/%3E%3Cpath d='M63 58h33v10h-8v10h-10v-10h-15z' fill='%2338bdf8'/%3E%3Ccircle cx='48' cy='58' r='5' fill='%23f59e0b'/%3E%3Crect x='28' y='86' width='72' height='10' rx='5' fill='%23334155'/%3E%3Crect x='28' y='86' width='46' height='10' rx='5' fill='%2322c55e'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #070b14;
+      --card: #111827;
+      --border: #1f2b42;
+      --fg: #e5edf8;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --accent2: #8b5cf6;
+      --green: #22c55e;
+      --mono: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: radial-gradient(circle at 20% 0%, rgba(56,189,248,.12), transparent 45%), radial-gradient(circle at 80% 10%, rgba(139,92,246,.12), transparent 45%), var(--bg); color: var(--fg); font: 15px/1.65 var(--sans); }
+    .wrap { max-width: 1040px; margin: 0 auto; padding: 28px 20px 80px; }
+    header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding-bottom: 24px; border-bottom: 1px solid var(--border); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; color: var(--fg); text-decoration: none; }
+    .links { display: flex; gap: 14px; align-items: center; }
+    .links a { color: var(--muted); text-decoration: none; font-size: 14px; }
+    .links a:hover { color: var(--fg); }
+    .hero { padding: 56px 0 40px; text-align: center; }
+    .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-family: var(--mono); padding: 4px 12px; border-radius: 999px; background: rgba(56,189,248,.12); border: 1px solid rgba(56,189,248,.3); color: var(--accent); margin-bottom: 18px; }
+    h1 { margin: 0 auto 14px; font-size: clamp(30px, 5vw, 48px); line-height: 1.15; letter-spacing: -0.025em; max-width: 780px; }
+    .lead { margin: 0 auto 28px; max-width: 680px; color: var(--muted); font-size: 16.5px; }
+    .cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
+    .btn { display: inline-flex; align-items: center; gap: 8px; padding: 11px 20px; border-radius: 9px; font-weight: 600; text-decoration: none; border: 1px solid var(--border); color: var(--fg); background: var(--card); transition: transform .12s, border-color .15s; }
+    .btn:hover { border-color: var(--accent); transform: translateY(-1px); }
+    .btn.primary { background: linear-gradient(135deg, #0ea5e9, #6366f1); border-color: transparent; color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px; margin-top: 36px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
+    .card h3 { margin: 0 0 8px; font-size: 15.5px; }
+    .card p { margin: 0; font-size: 13.5px; color: var(--muted); }
+    .section { margin-top: 48px; }
+    .section h2 { font-size: 22px; margin: 0 0 14px; letter-spacing: -0.015em; }
+    pre { background: #0c1220; border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; overflow-x: auto; font: 13px/1.6 var(--mono); color: #dbeafe; }
+    .demo-frame { margin-top: 24px; border: 1px solid var(--border); border-radius: 14px; overflow: hidden; box-shadow: 0 24px 60px rgba(0,0,0,.5); background: #0b101b; }
+    .demo-bar { padding: 10px 14px; background: #111827; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; color: var(--muted); }
+    .demo-bar a { color: var(--accent); text-decoration: none; font-family: var(--mono); }
+    iframe { width: 100%; height: 640px; border: 0; display: block; }
+    footer { margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--border); color: var(--muted); font-size: 13px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+    footer a { color: var(--accent); text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <a class="brand" href="./">
+        <svg viewBox="0 0 128 128" width="26" height="26"><rect x="8" y="8" width="112" height="112" rx="26" fill="#111827"/><circle cx="48" cy="58" r="18" fill="none" stroke="#38bdf8" stroke-width="10"/><path d="M63 58h33v10h-8v10h-10v-10h-15z" fill="#38bdf8"/><circle cx="48" cy="58" r="5" fill="#f59e0b"/><rect x="28" y="86" width="72" height="10" rx="5" fill="#334155"/><rect x="28" y="86" width="46" height="10" rx="5" fill="#22c55e"/></svg>
+        <span>magpie-keyhub</span>
+      </a>
+      <nav class="links">
+        <a href="demo/">Live Demo</a>
+        <a href="#install">Install</a>
+        <a href="#cli">CLI</a>
+        <a href="https://github.com/CorrectRoadH/magpie-keyhub">GitHub</a>
+        <a href="https://www.npmjs.com/package/magpie-keyhub">npm</a>
+      </nav>
+    </header>
+
+    <section class="hero">
+      <div class="pill">Zero-dependency Magpie Page Plugin + CLI · Zero Extra Proxy Hop</div>
+      <h1>AxonHub-style Project &amp; Key Control Plane for Magpie</h1>
+      <p class="lead">
+        Group Magpie Gateway Keys into Projects, unlock Magpie's hidden native <strong>Issuer</strong> short-lived child keys in a visual UI, inspect KV Cache &amp; cost traces from <code>usage.jsonl</code>, and automate everything with the built-in CLI — without putting a second proxy in front of your LLM traffic.
+      </p>
+      <div class="cta">
+        <a class="btn primary" href="demo/">Open Fullscreen Interactive Demo →</a>
+        <a class="btn" href="https://github.com/CorrectRoadH/magpie-keyhub">View on GitHub</a>
+      </div>
+    </section>
+
+    <div class="demo-frame">
+      <div class="demo-bar">
+        <span>Interactive Preview (runs 100% in browser memory — try creating projects, keys &amp; Issuer child keys)</span>
+        <a href="demo/" target="_blank" rel="noopener">Open fullscreen ↗</a>
+      </div>
+      <iframe src="demo/" title="Magpie KeyHub Live Demo"></iframe>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <h3>Projects (Key Groups)</h3>
+        <p>Define reusable policy templates (<code>@account-group</code>, models, aliases, weekly caps, concurrency). Sync policy updates or pause/resume an entire group in one click.</p>
+      </div>
+      <div class="card">
+        <h3>Native Issuer UI &amp; CLI</h3>
+        <p>Turns Magpie's hidden <code>issuer-key</code> &amp; <code>/v1/magpie/keys</code> API into a first-class workflow: shared parent budget hard-stops + 1m–30d child keys for evals and sandboxes.</p>
+      </div>
+      <div class="card">
+        <h3>KV Cache &amp; Spend Traces</h3>
+        <p>Reads Magpie's local <code>usage.jsonl</code> read-only to break down spend, tokens, TTFT, and KV Cache hit rates by Project, Key, and Model.</p>
+      </div>
+      <div class="card">
+        <h3>Zero Proxy Overhead</h3>
+        <p>Control plane only — inference traffic goes straight to Magpie <code>/v1/*</code>, preserving sticky sessions, streaming extensions, and zero added latency.</p>
+      </div>
+    </div>
+
+    <section class="section" id="install">
+      <h2>Install as a Magpie Page Plugin</h2>
+      <pre># From npm
+magpie plugin add magpie-keyhub
+
+# Or directly from GitHub
+magpie plugin add github:CorrectRoadH/magpie-keyhub</pre>
+      <p style="color:var(--muted)">Works in both Magpie Desktop and <code>magpie web</code> (automatically reverse-proxied under Magpie's own auth via <code>window.magpie.service</code>). Configure your Magpie Admin Key once in the plugin Settings tab.</p>
+    </section>
+
+    <section class="section" id="cli">
+      <h2>Use the Built-in CLI</h2>
+      <pre># Save gateway connection (0600 inside Magpie config dir)
+npx magpie-keyhub login --gateway https://magpie.example.com --admin-key &lt;ADMIN_KEY&gt;
+
+# Create a Project (Key Group) template
+npx magpie-keyhub projects create "Production" --slug prod --prefix prod/ --accounts @prod-pool --cost-week 50
+
+# Issue a service key inheriting the Project policy and write .env
+npx magpie-keyhub keys create reader-api --project prod --write-env ~/Code/reader/.env
+
+# Sync updated Project policy to all keys in the group
+npx magpie-keyhub projects sync prod
+
+# Issue a 7-day child key under a Native Issuer parent key
+npx magpie-keyhub keys issue &lt;parent-id&gt; --name eval-run-1 --ttl 168h --cost 20 --write-env .env</pre>
+    </section>
+
+    <footer>
+      <span>MIT License · Built for <a href="https://usemagpie.ai">Magpie</a></span>
+      <span><a href="https://github.com/CorrectRoadH/magpie-keyhub">CorrectRoadH/magpie-keyhub</a></span>
+    </footer>
+  </div>
+</body>
+</html>
