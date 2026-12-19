@@ -457,45 +457,67 @@
       return out;
     };
 
-    const rootBlocks = roots.map((r) => {
-      const isOpen = !state.collapsed.has(r.id);
-      const rootKeyCount = keys.filter((k) => k.rootId === r.id).length;
-      const rootGroupCount = groups.filter((g) => g.rootId === r.id).length;
-      const children = isOpen ? renderGroupNodes(r.id, "", 1) : [];
+    const singleRoot = roots.length === 1 ? roots[0] : null;
+    let listHtml = "";
+    if (singleRoot) {
+      const topNodes = renderGroupNodes(singleRoot.id, "", 0);
+      listHtml = topNodes.length
+        ? topNodes.join("")
+        : `<div class="empty">${state.lang === "zh" ? "暂无分组或虚拟 Key，点击右上角 + 分组 或 + 新建 Key 开始。" : "No groups or virtual keys yet. Click + Group or + New Key to begin."}</div>`;
+    } else {
+      const rootBlocks = roots.map((r) => {
+        const isOpen = !state.collapsed.has(r.id);
+        const rootKeyCount = keys.filter((k) => k.rootId === r.id).length;
+        const rootGroupCount = groups.filter((g) => g.rootId === r.id).length;
+        const children = isOpen ? renderGroupNodes(r.id, "", 1) : [];
 
-      const healthMeta = r.magpieMissing
-        ? `<span class="row-meta err">· Missing in Magpie</span>`
-        : r.magpieOff
-          ? `<span class="row-meta err">· Magpie Key Off</span>`
-          : !r.hasSecret
-            ? `<span class="row-meta err">· No Secret</span>`
-            : "";
+        const healthMeta = r.magpieMissing
+          ? `<span class="row-meta err">· Missing in Magpie</span>`
+          : r.magpieOff
+            ? `<span class="row-meta err">· Magpie Key Off</span>`
+            : !r.hasSecret
+              ? `<span class="row-meta err">· No Secret</span>`
+              : "";
 
-      return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(r.id)}">
-        <span class="chev">›</span>
-        <div class="who">
-          <div class="name-line">
-            <span class="name">${esc(r.name)}</span>
-            <span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span>
-            ${healthMeta}
+        return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(r.id)}">
+          <span class="chev">›</span>
+          <div class="who">
+            <div class="name-line">
+              <span class="name">${esc(r.name)}</span>
+              <span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span>
+              ${healthMeta}
+            </div>
+            <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)} · ${rootGroupCount} groups · ${rootKeyCount} virtual keys${r.description ? ` · ${esc(r.description)}` : ""}</div>
           </div>
-          <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)} · ${rootGroupCount} groups · ${rootKeyCount} virtual keys${r.description ? ` · ${esc(r.description)}` : ""}</div>
-        </div>
-        <div style="min-width:115px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
-        <div class="actions" data-stop-prop="1">
-          <button class="btn ghost" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
-          <button class="btn ghost" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
-          <button class="btn ghost" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
-        </div>
-      </div>${children.join("")}`;
-    });
+          <div style="min-width:115px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
+          <div class="actions" data-stop-prop="1">
+            <button class="btn ghost" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
+            <button class="btn ghost" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
+            <button class="btn ghost" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
+          </div>
+        </div>${children.join("")}`;
+      });
+      listHtml = rootBlocks.join("");
+    }
 
     const tot = spendOf({ spend: spendSummary });
     const activeKeys = keys.filter((k) => !k.off).length;
+    const singleRootHealth = singleRoot
+      ? singleRoot.magpieMissing
+        ? ` <span class="row-meta err">· Missing</span>`
+        : singleRoot.magpieOff
+          ? ` <span class="row-meta err">· Off</span>`
+          : !singleRoot.hasSecret
+            ? ` <span class="row-meta err">· No Secret</span>`
+            : ""
+      : "";
+    const rootSummaryPrefix = singleRoot
+      ? `<button class="btn ghost mono" style="padding:1px 5px;font-size:12px" data-ract="edit" data-id="${esc(singleRoot.id)}" title="Upstream Magpie Root Key">magpie/${esc(singleRoot.magpieKeyName)}</button>${singleRootHealth} · `
+      : `Roots <b>${roots.length}</b> · `;
 
     root.innerHTML = `
       <div class="summary-line">
-        <span>Roots <b>${roots.length}</b> · Groups <b>${groups.length}</b> · Virtual Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
+        <span>${rootSummaryPrefix}Groups <b>${groups.length}</b> · Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
         <div class="toolbar-group">
           <input id="key-search" class="input sm" style="width:220px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
           <button class="btn ghost" id="btn-expand-all">${esc(t("expandAll"))}</button>
@@ -503,7 +525,7 @@
         </div>
       </div>
 
-      <div class="list">${rootBlocks.join("")}</div>
+      <div class="list">${listHtml}</div>
     `;
 
     document.getElementById("key-search").oninput = (e) => {
@@ -643,6 +665,19 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
         </section>
 
         <section class="panel">
+          <div class="panel-head"><h2>Upstream Magpie Root Keys</h2><button class="btn ghost" id="btn-settings-add-root">${esc(t("addRoot"))}</button></div>
+          <div class="list">
+            ${(state.data.roots || []).map((r) => `<div class="row">
+              <div class="who">
+                <div class="name-line"><span class="name">${esc(r.name)}</span><span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span></div>
+                <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)}${r.description ? ` · ${esc(r.description)}` : ""}</div>
+              </div>
+              <div class="actions"><button class="btn ghost" data-set-edit-root="${esc(r.id)}">${esc(t("edit"))}</button></div>
+            </div>`).join("") || `<div class="empty">No root keys configured.</div>`}
+          </div>
+        </section>
+
+        <section class="panel">
           <div class="panel-head"><h2>CLI (magpie-keyhub)</h2><button class="btn xs" id="btn-copy-cli">${esc(t("copy"))}</button></div>
           <div class="panel-sub">LAN / K3s proxy mode: ${state.data.listenLan ? `<span class="chip green">Enabled (0.0.0.0)</span>` : `<span class="chip">Loopback only (127.0.0.1)</span>`}</div>
           <pre class="code-box">${esc(cliQuick)}</pre>
@@ -650,6 +685,13 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
       </div>
     `;
 
+    document.getElementById("btn-settings-add-root").onclick = () => openRootModal(null);
+    root.querySelectorAll("[data-set-edit-root]").forEach((b) => {
+      b.onclick = () => {
+        const r = (state.data.roots || []).find((x) => x.id === b.dataset.setEditRoot);
+        if (r) openRootModal(r);
+      };
+    });
     document.getElementById("btn-copy-cli").onclick = () => copyText(cliQuick);
     document.getElementById("btn-save-settings").onclick = async () => {
       try {
@@ -945,7 +987,8 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
 
   document.querySelectorAll(".nav-item").forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
   document.getElementById("btn-refresh").onclick = loadAll;
-  document.getElementById("btn-new-root").onclick = () => openRootModal(null);
+  const btnNewRoot = document.getElementById("btn-new-root");
+  if (btnNewRoot) btnNewRoot.onclick = () => openRootModal(null);
   document.getElementById("btn-new-group").onclick = () => openGroupModal(null);
   document.getElementById("btn-quick-create").onclick = () => openKeyModal(null);
   document.getElementById("days-select").onchange = (e) => { state.window = e.target.value; renderTab(); };
