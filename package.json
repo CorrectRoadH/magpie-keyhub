@@ -1,6 +1,6 @@
 {
   "name": "magpie-keyhub",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "AxonHub-style Project, API Key Group, Native Issuer & Usage Console page plugin and CLI for Magpie.",
   "type": "module",
   "main": "./index.mjs",
