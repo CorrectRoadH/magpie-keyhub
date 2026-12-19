@@ -1,6 +1,6 @@
 {
   "name": "magpie-keyhub",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "description": "Zero-proxy hierarchical Project & Key Group tree UI and CLI wrapper for native Magpie Gateway Keys.",
   "type": "module",
   "main": "./index.mjs",
