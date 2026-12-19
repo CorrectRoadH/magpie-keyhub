@@ -280,8 +280,11 @@ test("LedgerStore: immutable group attribution after key move & hierarchical bud
     { input: 20, output: 7, cacheRead: 4, cacheWrite: 0 },
   );
   assert.equal(isInferencePath("/v1/chat/completions"), true);
+  assert.equal(isInferencePath("/kh/v1/chat/completions"), true);
+  assert.equal(isInferencePath("/kh/v1/messages"), true);
   assert.equal(isInferencePath("/v1beta/models/gemini:generateContent"), true);
   assert.equal(isInferencePath("/v1/magpie/admin/keys"), false);
+  assert.equal(isInferencePath("/kh/v1/magpie/admin/keys"), false);
 
   fs.rmSync(dir, { recursive: true, force: true });
 });
