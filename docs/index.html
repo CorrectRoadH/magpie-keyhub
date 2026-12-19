@@ -67,10 +67,10 @@
     </header>
 
     <section class="hero">
-      <div class="pill">Zero-Dependency Magpie Plugin · Virtual Key Tree (kh_...)</div>
-      <h1>Clean Tree-Structured Key Management for Magpie</h1>
+      <div class="pill">v0.3 · Zero-Proxy Tree Management for Native Magpie Keys</div>
+      <h1>Tree-Structured Key Management for Magpie</h1>
       <p class="lead">
-        Organize projects, sub-groups, and permanent or TTL virtual keys (<code>kh_...</code>) in a Magpie-native expandable tree while keeping Magpie clean. Reuses Magpie's local <code>models.json</code> pricing, <code>group/*</code> routing groups, theme, and language with zero extra auth locally.
+        Organize Magpie's native Gateway Keys into nested projects and sub-groups, create new keys from group templates, and view Magpie-native <code>$</code> spend rolled up by group — with zero proxy, zero extra ports, and zero invasion.
       </p>
       <div class="cta">
         <a class="btn primary" href="demo/">Open Fullscreen Interactive Demo →</a>
@@ -80,7 +80,7 @@
 
     <div class="demo-frame">
       <div class="demo-bar">
-        <span>Interactive Preview (runs 100% in browser memory — expand groups, pick upstream keys, filter models &amp; rotate secrets)</span>
+        <span>Interactive Preview (runs 100% in browser memory — expand groups, create native keys, filter models &amp; rotate secrets)</span>
         <a href="demo/" target="_blank" rel="noopener">Open fullscreen ↗</a>
       </div>
       <iframe src="demo/" title="Magpie KeyHub Live Demo"></iframe>
@@ -88,45 +88,42 @@
 
     <div class="grid">
       <div class="card">
-        <h3>Zero-Auth Local Mode</h3>
-        <p>Reads Magpie's local <code>caller-keys.json</code> and public loopback <code>/v1/models</code> directly — pick any upstream Magpie key when creating a Key or Group without setting up an Admin Key.</p>
+        <h3>Zero Proxy, Zero Invasion</h3>
+        <p>Every key is a real Magpie Gateway Key calling Magpie's native <code>/v1</code> directly. No extra port to expose, and uninstalling KeyHub breaks zero services.</p>
       </div>
       <div class="card">
-        <h3>Arbitrary-Depth Key Tree</h3>
-        <p>Nest <code>Project → Sub-group → Key (kh_...)</code> with Folder/Key icons, vertical tree guides, searchable Magpie model &amp; <code>group/*</code> pickers, aliases, TTL expiry, and group-wide pause.</p>
+        <h3>Project &amp; Sub-group Tree</h3>
+        <p>Nest <code>Project → Sub-group → Key</code> with Folder/Key icons, vertical tree guides, searchable Magpie model &amp; <code>group/*</code> pickers, and one-click group pause/resume.</p>
       </div>
       <div class="card">
-        <h3>Magpie Catalog Pricing ($)</h3>
-        <p>Directly reuses Magpie's synced <code>models.json</code> catalog (including long-context tiered pricing) and stamps immutable spend to <code>ledger.jsonl</code> — moving keys never rewrites history.</p>
+        <h3>100% Native Magpie $ Spend</h3>
+        <p>Reads exact <code>$</code>, tokens, and call counts straight from Magpie's <code>/v1/magpie/usage</code> (<code>today</code> / <code>7d</code> / <code>30d</code> / <code>all</code>) and rolls them up per group.</p>
       </div>
       <div class="card">
-        <h3>Zero-Copy Streaming Proxy</h3>
-        <p>Handles <code>/v1/*</code>, <code>/v1beta/*</code>, and <code>/kh/v1/*</code> (OpenAI, Anthropic, Gemini), enforces hierarchical budgets, preserves sticky-session KV Cache, and keeps <code>/api/*</code> strictly loopback-only.</p>
+        <h3>Group Templates &amp; CLI</h3>
+        <p>Define default models, aliases, and USD budgets per group — new keys inherit them natively in Magpie, via the UI or the built-in <code>magpie-keyhub</code> CLI.</p>
       </div>
     </div>
 
     <section class="section" id="install">
       <h2>Install as a Magpie Page Plugin</h2>
       <pre>magpie plugin add magpie-keyhub</pre>
-      <p style="color:var(--muted)">Runs inside Magpie (Desktop, <code>magpie web</code>, or your existing Docker/K3s Magpie container — no second container needed). Follows Magpie's theme &amp; language with zero extra credentials.</p>
+      <p style="color:var(--muted)">Nothing else to install or expose. Works in Magpie Desktop and <code>magpie web</code>, following Magpie's theme and language automatically.</p>
     </section>
 
     <section class="section" id="cli">
       <h2>Use the Built-in CLI</h2>
-      <pre># Initialize the dedicated "keyhub" Root Key in Magpie
-npx magpie-keyhub root init --name keyhub
-
-# Create nested groups with shared weekly caps
+      <pre># Create nested project groups with default models &amp; weekly USD budget template
 npx magpie-keyhub groups create "Reader" --slug reader --models codex/gpt-6.3-astra --budget 100 --period week
-npx magpie-keyhub groups create "Eval" --slug reader-eval --parent reader --purpose eval --budget 20 --period week
+npx magpie-keyhub groups create "prod"   --slug reader-prod --parent reader
 
-# Create a virtual key (kh_...) and write .env without printing plaintext secrets
-npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-env ~/Code/reader/.env
-npx magpie-keyhub keys create bench-1 --group reader-eval --ttl 24h --write-env .env
+# Create a native Magpie key inside a group &amp; write .env without printing plaintext secrets
+npx magpie-keyhub keys create reader-k3s --group reader-prod --write-env ~/Code/reader/.env
 
-# Rotate or pause
-npx magpie-keyhub keys rotate &lt;key-id&gt;
-npx magpie-keyhub groups off reader-eval</pre>
+# Move existing Magpie keys into groups, rotate, or batch pause
+npx magpie-keyhub keys move &lt;magpie-key-id&gt; --group reader-prod
+npx magpie-keyhub keys rotate &lt;magpie-key-id&gt;
+npx magpie-keyhub groups off reader-prod</pre>
     </section>
 
     <footer>

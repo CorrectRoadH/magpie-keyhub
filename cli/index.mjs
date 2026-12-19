@@ -1,25 +1,23 @@
 #!/usr/bin/env node
-/**
- * magpie-keyhub CLI (v0.2) — Manage Upstream Magpie Root Key(s), Virtual Key Tree, and Groups.
- */
+// magpie-keyhub v0.3 CLI — Zero-proxy hierarchical tree & creation wrapper for native Magpie Gateway Keys.
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
+  DEFAULT_PORT,
   SettingsStore,
   discoverMagpieAdminKey,
   maskSecret,
   resolveGatewayCandidates,
   resolveMagpieConfigDir,
 } from "../lib/config.mjs";
-import { LedgerStore } from "../lib/ledger.mjs";
 import { MagpieClient } from "../lib/magpie-client.mjs";
-import { TreeStore } from "../lib/tree.mjs";
+import { TreeStore, collectSubtreeGroupIds, resolveGroupDefaults } from "../lib/tree.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export function parseArgs(argv) {
+function parseArgs(argv) {
   const positionals = [];
   const flags = {};
   for (let i = 0; i < argv.length; i++) {
@@ -30,17 +28,22 @@ export function parseArgs(argv) {
     }
     if (a.startsWith("--")) {
       const eq = a.indexOf("=");
-      if (eq > 0) appendFlag(flags, a.slice(2, eq), a.slice(eq + 1));
-      else {
-        const k = a.slice(2);
+      if (eq >= 0) {
+        flags[a.slice(2, eq)] = a.slice(eq + 1);
+      } else {
+        const key = a.slice(2);
         const next = argv[i + 1];
-        if (next !== undefined && !next.startsWith("--")) {
-          appendFlag(flags, k, next);
+        if (next && !next.startsWith("-")) {
+          flags[key] = next;
           i++;
         } else {
-          appendFlag(flags, k, true);
+          flags[key] = true;
         }
       }
+    } else if (a === "-h") {
+      flags.help = true;
+    } else if (a === "-p" && argv[i + 1]) {
+      flags.port = argv[++i];
     } else {
       positionals.push(a);
     }
@@ -48,317 +51,290 @@ export function parseArgs(argv) {
   return { positionals, flags };
 }
 
-function appendFlag(flags, k, v) {
-  flags[k] = k in flags ? (Array.isArray(flags[k]) ? [...flags[k], v] : [flags[k], v]) : v;
-}
-
-function flagList(flags, k) {
-  const v = flags[k];
-  if (v === undefined || v === true) return [];
-  return (Array.isArray(v) ? v : [v]).flatMap((x) => String(x).split(",")).map((x) => x.trim()).filter(Boolean);
-}
-
-function flagStr(flags, k, fallback = "") {
-  const v = flags[k];
-  if (v === undefined || v === true) return fallback;
-  return String(Array.isArray(v) ? v[v.length - 1] : v).trim();
-}
-
-export function writeEnvFile(envPath, updates) {
-  const resolved = path.resolve(envPath);
-  const existing = fs.existsSync(resolved) ? fs.readFileSync(resolved, "utf8") : "";
+export function writeEnvFile(envPath, vars) {
+  const abs = path.resolve(envPath);
+  const existing = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
   const lines = existing ? existing.split(/\r?\n/) : [];
-  const remaining = new Map(Object.entries(updates));
-  const out = lines.map((line) => {
-    const m = line.match(/^([A-Za-z_][A-Za-z0-9_]*)=/);
+  const remaining = new Map(Object.entries(vars));
+  const out = [];
+  for (const line of lines) {
+    const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=/);
     if (m && remaining.has(m[1])) {
-      const val = remaining.get(m[1]);
+      out.push(`${m[1]}=${remaining.get(m[1])}`);
       remaining.delete(m[1]);
-      return `${m[1]}=${val}`;
+    } else {
+      out.push(line);
     }
-    return line;
-  });
-  if (out.length > 0 && out[out.length - 1] === "") out.pop();
-  for (const [k, v] of remaining.entries()) out.push(`${k}=${v}`);
-  fs.mkdirSync(path.dirname(resolved), { recursive: true });
-  fs.writeFileSync(resolved, out.join("\n") + "\n", { mode: 0o600 });
-  return resolved;
-}
-
-function parseBudgetFlags(flags) {
-  for (const period of ["day", "week", "month", "total"]) {
-    const cost = Number(flagStr(flags, `cost-${period}`, "0"));
-    const tokens = Number(flagStr(flags, `tokens-${period}`, "0"));
-    if (cost > 0 || tokens > 0) return { period, ...(cost > 0 ? { cost } : {}), ...(tokens > 0 ? { tokens } : {}) };
   }
-  return null;
+  while (out.length && out[out.length - 1] === "") out.pop();
+  for (const [k, v] of remaining.entries()) out.push(`${k}=${v}`);
+  fs.mkdirSync(path.dirname(abs), { recursive: true });
+  fs.writeFileSync(abs, out.join("\n") + "\n", { mode: 0o600 });
+  return abs;
 }
 
-function printTable(headers, rows, out = process.stdout) {
-  const widths = headers.map((h, i) => Math.max(h.length, ...rows.map((r) => String(r[i] ?? "").length)));
-  const fmt = (row) => row.map((c, i) => String(c ?? "").padEnd(widths[i])).join("  ");
-  out.write(fmt(headers) + "\n");
-  out.write(widths.map((w) => "-".repeat(w)).join("  ") + "\n");
-  for (const r of rows) out.write(fmt(r) + "\n");
+function splitList(val) {
+  if (!val || val === true) return [];
+  return String(val).split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function printHelp(out = process.stdout) {
-  out.write(`magpie-keyhub — Virtual Key Tree & Zero-Copy Proxy CLI for Magpie
+function parseAliasesFlag(val) {
+  const out = {};
+  for (const item of splitList(val)) {
+    const idx = item.indexOf("=");
+    if (idx > 0) out[item.slice(0, idx).trim()] = item.slice(idx + 1).trim();
+  }
+  return out;
+}
 
-Usage:
-  magpie-keyhub serve [--port 3517] [--lan] [--mock]
-  magpie-keyhub status
+function buildContext(flags) {
+  const configDir = resolveMagpieConfigDir(flags["config-dir"], ROOT);
+  const candidates = resolveGatewayCandidates(flags.gateway);
+  const settingsStore = new SettingsStore(configDir, {
+    gatewayUrl: candidates[0] || "http://127.0.0.1:3425",
+    adminKey: flags["admin-key"] || process.env.MAGPIE_ADMIN_KEY || "",
+    publicUrl: flags["public-url"] || process.env.MAGPIE_PUBLIC_URL || "",
+  });
+  const settings = settingsStore.read();
+  const gatewayUrl = flags.gateway || settings.gatewayUrl || candidates[0] || "http://127.0.0.1:3425";
+  const publicUrl = flags["public-url"] || settings.publicUrl || process.env.MAGPIE_PUBLIC_URL || gatewayUrl;
+  const discovered = discoverMagpieAdminKey(configDir);
+  const adminKey = flags["admin-key"] || process.env.MAGPIE_ADMIN_KEY || settings.adminKey || discovered?.secret || "";
+  const client = new MagpieClient({ baseUrl: gatewayUrl, adminKey });
+  const treeStore = new TreeStore(configDir);
+  return { configDir, gatewayUrl, publicUrl, adminKey, client, treeStore };
+}
 
-  magpie-keyhub root init [--name keyhub] [--magpie-key <id>] [--cost-month 500]
-  magpie-keyhub root list
+function helpText() {
+  return `magpie-keyhub v0.3 — Zero-proxy hierarchical tree & creation wrapper for native Magpie Gateway Keys
 
-  magpie-keyhub groups list [--json]
-  magpie-keyhub groups create <name> [--slug <slug>] [--parent <slug>] [--owner <who>] [--purpose <prod|eval>]
-                                     [--models m1,m2] [--cost-day|week|month|total <usd>]
-  magpie-keyhub groups on|off|delete <slug>
+USAGE
+  magpie-keyhub status [--json]
+  magpie-keyhub groups list|create|edit|delete|off|on [...]
+  magpie-keyhub keys   list|create|move|rotate|off|on|delete [...]
+  magpie-keyhub serve  [--port 3517] [--mock]
 
-  magpie-keyhub keys list [--group <slug>] [--json]
-  magpie-keyhub keys create <name> [--group <slug>] [--owner <who>] [--purpose <prod|eval|ci>]
-                                   [--ttl <24h|7d|30d>] [--models m1,m2] [--cost-day|week|month|total <usd>]
-                                   [--secret <custom>] [--write-env <path>] [--env-key OPENAI_API_KEY]
-                                   [--env-url-key OPENAI_BASE_URL] [--print-secret]
-  magpie-keyhub keys rotate <id> [--write-env <path>] [--print-secret]
-  magpie-keyhub keys on|off|remove <id>
+EXAMPLES
+  # Create a project group with default models & weekly USD limit template
+  magpie-keyhub groups create "Reader" --slug reader --models codex/gpt-6.3-astra --budget 100 --period week
+  magpie-keyhub groups create "prod"   --slug reader-prod --parent reader
 
-Global flags:
-  --config-dir <dir>   Override Magpie config directory
-  --gateway <url>      Override Magpie loopback URL
-  --admin-key <key>    Override Magpie Admin Key (auto-discovered from caller-keys.json by default)
-`);
+  # Create a real Magpie Gateway Key inside a group & write .env (never prints secret to stdout)
+  magpie-keyhub keys create reader-k3s --group reader-prod --write-env ~/Code/reader/.env
+
+  # Move an existing Magpie key into a group, rotate, or pause an entire group
+  magpie-keyhub keys move <magpie-key-id> --group reader-prod
+  magpie-keyhub keys rotate <magpie-key-id>
+  magpie-keyhub groups off reader-prod
+`;
 }
 
 export async function runCli(argv, io = { stdout: process.stdout, stderr: process.stderr }) {
   const { positionals, flags } = parseArgs(argv);
-  const cmd = positionals[0] || "";
-  if (!cmd || cmd === "help" || flags.help || flags.h) {
-    printHelp(io.stdout);
+  const print = (s) => io.stdout.write(String(s) + "\n");
+  const asJson = Boolean(flags.json);
+
+  if (flags.help || positionals.length === 0 || positionals[0] === "help") {
+    print(helpText());
     return 0;
   }
 
-  const configDir = resolveMagpieConfigDir(flagStr(flags, "config-dir"), ROOT);
-  const candidates = resolveGatewayCandidates(flagStr(flags, "gateway"));
-  const settingsStore = new SettingsStore(configDir, {
-    gatewayUrl: candidates[0],
-    adminKey: process.env.MAGPIE_ADMIN_KEY || "",
-    publicUrl: process.env.KEYHUB_PUBLIC_URL || "http://127.0.0.1:3517",
-  });
-  const treeStore = new TreeStore(configDir);
-  const ledger = new LedgerStore(configDir);
-
-  const makeClient = () => {
-    const s = settingsStore.read();
-    const auto = !s.adminKey ? discoverMagpieAdminKey(configDir) : null;
-    return new MagpieClient({
-      baseUrl: flagStr(flags, "gateway") || s.gatewayUrl || candidates[0],
-      adminKey: flagStr(flags, "admin-key") || s.adminKey || auto?.secret || "",
-    });
-  };
+  const [cmd, sub, ...rest] = positionals;
 
   if (cmd === "serve") {
     const { startServer } = await import("../server.mjs");
-    const port = Number(flagStr(flags, "port", "3517")) || 3517;
+    const port = flags.port !== undefined ? Number(flags.port) : DEFAULT_PORT;
     const svc = await startServer({
       port,
-      listenLan: Boolean(flags.lan),
       mock: Boolean(flags.mock),
-      configDir,
-      gateway: flagStr(flags, "gateway") || undefined,
-      adminKey: flagStr(flags, "admin-key") || undefined,
+      gateway: typeof flags.gateway === "string" ? flags.gateway : undefined,
+      adminKey: typeof flags["admin-key"] === "string" ? flags["admin-key"] : undefined,
+      publicUrl: typeof flags["public-url"] === "string" ? flags["public-url"] : undefined,
+      configDir: typeof flags["config-dir"] === "string" ? flags["config-dir"] : undefined,
       returnServer: true,
     });
-    io.stdout.write(`magpie-keyhub listening on ${svc.url}${flags.lan ? " (LAN /v1 proxy)" : ""}\n`);
+    print(`[magpie-keyhub] UI running at ${svc.url}${flags.mock ? " (mock)" : ""}`);
     return 0;
   }
+
+  const ctx = buildContext(flags);
 
   if (cmd === "status") {
-    const tree = treeStore.load();
-    const stats = ledger.summarizeTree();
-    io.stdout.write(`Config dir:   ${configDir}\n`);
-    io.stdout.write(`Roots:        ${tree.roots.length}\n`);
-    io.stdout.write(`Groups:       ${tree.groups.length}\n`);
-    io.stdout.write(`Virtual keys: ${tree.keys.length}\n`);
-    io.stdout.write(`Month ledger: ${stats.totals.month.calls} calls, ${stats.totals.month.tokens} tokens\n`);
+    const tree = ctx.treeStore.load();
+    let magpieOk = false;
+    let magpieKeysCount = 0;
+    try {
+      const r = await ctx.client.listKeys();
+      magpieOk = true;
+      magpieKeysCount = (r.keys || []).filter((k) => !k.admin && !k.browser && !k.readOnly).length;
+    } catch {
+      // ignore
+    }
+    const summary = {
+      version: 3,
+      configDir: ctx.configDir,
+      gatewayUrl: ctx.gatewayUrl,
+      publicUrl: ctx.publicUrl,
+      adminKeyConfigured: Boolean(ctx.adminKey),
+      adminKeyMasked: maskSecret(ctx.adminKey),
+      magpieConnected: magpieOk,
+      groups: tree.groups.length,
+      keys: magpieKeysCount,
+    };
+    if (asJson) print(JSON.stringify(summary, null, 2));
+    else {
+      print(`Magpie URL: ${summary.gatewayUrl} (${summary.magpieConnected ? "connected" : "offline"})`);
+      print(`Public URL: ${summary.publicUrl}`);
+      print(`Groups:     ${summary.groups}`);
+      print(`Keys:       ${summary.keys}`);
+    }
     return 0;
   }
 
-  if (cmd === "root" || cmd === "roots") {
-    const sub = positionals[1] || "list";
-    if (sub === "list") {
-      const roots = treeStore.listRoots();
-      printTable(
-        ["ID", "NAME", "MAGPIE KEY", "MASKED", "DEFAULT"],
-        roots.map((r) => [r.id, r.name, r.magpieKeyName, r.magpieKeyMasked || "-", r.isDefault ? "yes" : ""]),
-        io.stdout,
-      );
+  if (cmd === "groups") {
+    if (!sub || sub === "list" || sub === "ls") {
+      const groups = ctx.treeStore.listGroups();
+      if (asJson) print(JSON.stringify(groups, null, 2));
+      else for (const g of groups) print(`${g.id}  ${g.slug}  ${g.name}${g.parentGroupId ? ` (parent:${g.parentGroupId})` : ""}`);
       return 0;
     }
-    if (sub === "init" || sub === "create") {
-      const name = flagStr(flags, "name", "keyhub");
-      const existingId = flagStr(flags, "magpie-key");
-      const client = makeClient();
-      let magpieKeyId = existingId;
-      let magpieKeyName = name;
-      let magpieKeyMasked = "";
-      if (!magpieKeyId) {
-        const added = await client.addKey({ name });
-        const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
-        if (!created) throw new Error("Magpie did not return created root key");
-        magpieKeyId = created.id;
-        magpieKeyName = created.name;
-        magpieKeyMasked = created.masked || "";
-      } else {
-        const { keys = [] } = await client.listKeys();
-        const found = keys.find((k) => k.id === magpieKeyId);
-        if (!found) throw new Error(`Magpie key "${magpieKeyId}" not found`);
-        magpieKeyName = found.name;
-        magpieKeyMasked = found.masked || "";
-      }
-      const root = treeStore.upsertRoot({
+    if (sub === "create" || sub === "add") {
+      const name = rest[0] || flags.name;
+      const budget = Number(flags.budget) > 0 ? { period: flags.period || "month", cost: Number(flags.budget) } : null;
+      const g = ctx.treeStore.createGroup({
         name,
-        magpieKeyId,
-        magpieKeyName,
-        magpieKeyMasked,
-        budget: parseBudgetFlags(flags),
-        isDefault: true,
+        slug: flags.slug,
+        parentGroupId: flags.parent || "",
+        owner: flags.owner || "",
+        description: flags.description || flags.desc || "",
+        defaults: {
+          models: splitList(flags.models),
+          aliases: parseAliasesFlag(flags.aliases),
+          budget,
+        },
       });
-      io.stdout.write(`Root "${root.name}" ready (${root.id} -> Magpie key ${root.magpieKeyName})\n`);
+      if (asJson) print(JSON.stringify(g, null, 2));
+      else print(`Created group ${g.name} (${g.slug}, ${g.id})`);
       return 0;
     }
-    throw new Error(`Unknown root subcommand: ${sub}`);
+    if (sub === "edit") {
+      const target = rest[0];
+      const patch = {};
+      if (flags.name) patch.name = flags.name;
+      if (flags.parent !== undefined) patch.parentGroupId = flags.parent === "none" ? "" : flags.parent;
+      if (flags.owner !== undefined) patch.owner = flags.owner;
+      if (flags.description !== undefined) patch.description = flags.description;
+      const g = ctx.treeStore.updateGroup(target, patch);
+      if (asJson) print(JSON.stringify(g, null, 2));
+      else print(`Updated group ${g.name} (${g.id})`);
+      return 0;
+    }
+    if (sub === "off" || sub === "on") {
+      const target = ctx.treeStore.getGroup(rest[0]);
+      if (!target) throw new Error(`Group "${rest[0]}" not found`);
+      const tree = ctx.treeStore.load();
+      const subIds = collectSubtreeGroupIds(target.id, tree.groups);
+      const ids = Object.entries(tree.keyAssignments).filter(([, a]) => a.groupId && subIds.has(a.groupId)).map(([k]) => k);
+      const enabled = sub === "on";
+      for (const kid of ids) await ctx.client.setKeyEnabled(kid, enabled);
+      print(`${enabled ? "Resumed" : "Paused"} ${ids.length} Magpie key(s) in group "${target.name}"`);
+      return 0;
+    }
+    if (sub === "delete" || sub === "rm") {
+      const g = ctx.treeStore.removeGroup(rest[0]);
+      print(`Removed group ${g.name} (${g.id}); keys preserved in Magpie.`);
+      return 0;
+    }
   }
 
-  if (cmd === "groups" || cmd === "group") {
-    const sub = positionals[1] || "list";
-    if (sub === "list") {
-      const groups = treeStore.listGroups();
-      if (flags.json) { io.stdout.write(JSON.stringify(groups, null, 2) + "\n"); return 0; }
-      printTable(
-        ["SLUG", "NAME", "PARENT", "PURPOSE", "BUDGET", "STATE"],
-        groups.map((g) => [
-          g.slug, g.name, g.parentGroupId || "-", g.purpose || "-",
-          g.policy?.budget ? `$${g.policy.budget.cost || 0}/${g.policy.budget.period}` : "-",
-          g.off ? "paused" : "active",
-        ]),
-        io.stdout,
-      );
+  if (cmd === "keys") {
+    if (!sub || sub === "list" || sub === "ls") {
+      const { keys = [] } = await ctx.client.listKeys();
+      const tree = ctx.treeStore.load();
+      const usable = keys.filter((k) => !k.admin && !k.browser && !k.readOnly).map((k) => ({
+        ...k,
+        groupId: tree.keyAssignments[k.id]?.groupId || "",
+      }));
+      if (asJson) print(JSON.stringify(usable, null, 2));
+      else for (const k of usable) print(`${k.id}  ${k.name}  ${k.masked || ""}  ${k.off ? "OFF" : "ON"}${k.groupId ? `  group:${k.groupId}` : ""}`);
       return 0;
     }
-    if (sub === "create") {
-      const name = positionals[2];
-      if (!name) throw new Error("Usage: magpie-keyhub groups create <name> [flags]");
-      const g = treeStore.createGroup({
-        name,
-        slug: flagStr(flags, "slug") || undefined,
-        parentGroupId: flagStr(flags, "parent"),
-        owner: flagStr(flags, "owner"),
-        purpose: flagStr(flags, "purpose"),
-        description: flagStr(flags, "description"),
-        policy: { models: flagList(flags, "models"), budget: parseBudgetFlags(flags) },
-      });
-      if (flags.json) {
-        io.stdout.write(JSON.stringify(g, null, 2) + "\n");
-      } else {
-        io.stdout.write(`Created group "${g.name}" (slug: ${g.slug}, id: ${g.id})\n`);
-      }
-      return 0;
-    }
-    if (sub === "on" || sub === "off") {
-      const g = treeStore.updateGroup(positionals[2], { off: sub === "off" });
-      io.stdout.write(`Group "${g.slug}" ${sub === "off" ? "paused" : "resumed"}\n`);
-      return 0;
-    }
-    if (sub === "delete" || sub === "remove") {
-      const removed = treeStore.removeGroup(positionals[2]);
-      io.stdout.write(`Removed group "${removed.slug}"\n`);
-      return 0;
-    }
-    throw new Error(`Unknown groups subcommand: ${sub}`);
-  }
+    if (sub === "create" || sub === "add") {
+      const name = rest[0] || flags.name;
+      if (!name) throw new Error("Key name is required");
+      const tree = ctx.treeStore.load();
+      const grp = flags.group ? ctx.treeStore.getGroup(flags.group) : null;
+      if (flags.group && !grp) throw new Error(`Group "${flags.group}" not found`);
+      const defs = grp ? resolveGroupDefaults(grp.id, tree) : { models: [], aliases: {}, budget: null };
 
-  if (cmd === "keys" || cmd === "key") {
-    const sub = positionals[1] || "list";
-    if (sub === "list") {
-      const tree = treeStore.load();
-      const gMap = new Map(tree.groups.map((g) => [g.id, g]));
-      const gFilter = flagStr(flags, "group");
-      const rows = tree.keys.filter((k) => {
-        if (!gFilter) return true;
-        const g = gMap.get(k.groupId);
-        return g?.slug === gFilter || g?.id === gFilter;
-      });
-      if (flags.json) { io.stdout.write(JSON.stringify(rows, null, 2) + "\n"); return 0; }
-      printTable(
-        ["ID", "NAME", "GROUP", "PURPOSE", "MASKED", "STATE"],
-        rows.map((k) => [k.id, k.name, gMap.get(k.groupId)?.slug || "-", k.purpose || "-", k.masked, k.off ? "off" : "on"]),
-        io.stdout,
-      );
-      return 0;
-    }
-    if (sub === "create") {
-      const name = positionals[2];
-      if (!name) throw new Error("Usage: magpie-keyhub keys create <name> [flags]");
-      const { key, secret } = treeStore.createKey({
-        name,
-        groupId: flagStr(flags, "group"),
-        owner: flagStr(flags, "owner"),
-        purpose: flagStr(flags, "purpose"),
-        ttl: flagStr(flags, "ttl") || undefined,
-        secret: flagStr(flags, "secret") || undefined,
-        policy: { models: flagList(flags, "models"), budget: parseBudgetFlags(flags) },
-      });
-      const writeEnv = flagStr(flags, "write-env");
-      if (writeEnv) {
-        const s = settingsStore.read();
-        const base = (s.publicUrl || "http://127.0.0.1:3517").replace(/\/+$/, "");
+      const added = await ctx.client.addKey({ name });
+      const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
+      if (!created) throw new Error("Magpie did not return created key");
+
+      const models = flags.models ? splitList(flags.models) : defs.models;
+      const aliases = flags.aliases ? parseAliasesFlag(flags.aliases) : defs.aliases;
+      const budget = Number(flags.budget) > 0 ? { period: flags.period || "month", cost: Number(flags.budget) } : defs.budget;
+
+      if (models.length) await ctx.client.setKeyModels(created.id, models);
+      if (Object.keys(aliases).length) await ctx.client.setKeyAliases(created.id, aliases);
+      if (budget) await ctx.client.setKeyLimit(created.id, { period: budget.period, cost: budget.cost });
+      if (grp || flags.owner || flags.note) {
+        ctx.treeStore.assignKey(created.id, { groupId: grp?.id || "", owner: flags.owner || "", note: flags.note || "" });
+      }
+
+      if (flags["write-env"]) {
+        const base = ctx.publicUrl.replace(/\/+$/, "");
         const v1 = base.endsWith("/v1") ? base : `${base}/v1`;
-        const dest = writeEnvFile(writeEnv, {
-          [flagStr(flags, "env-key", "OPENAI_API_KEY")]: secret,
-          [flagStr(flags, "env-url-key", "OPENAI_BASE_URL")]: v1,
+        const written = writeEnvFile(flags["write-env"], {
+          OPENAI_BASE_URL: v1,
+          OPENAI_API_KEY: added.secret,
         });
-        io.stdout.write(`Created virtual key "${key.name}" (${key.id}) [${maskSecret(secret)}] -> wrote ${dest}\n`);
-      } else {
-        io.stdout.write(`Created virtual key "${key.name}" (${key.id})\n`);
-        io.stdout.write(flags["print-secret"] ? `${secret}\n` : `Secret: ${maskSecret(secret)} (pass --write-env or --print-secret)\n`);
+        print(`Created Magpie key "${created.name}" (${created.id}) and wrote credentials to ${written}`);
+        return 0;
       }
+      if (asJson) print(JSON.stringify({ key: created, secret: added.secret }, null, 2));
+      else {
+        print(`Created Magpie key "${created.name}" (${created.id})`);
+        print(`Secret (save now): ${added.secret}`);
+      }
+      return 0;
+    }
+    if (sub === "move") {
+      const kid = rest[0];
+      const grp = flags.group && flags.group !== "none" ? ctx.treeStore.getGroup(flags.group) : null;
+      if (flags.group && flags.group !== "none" && !grp) throw new Error(`Group "${flags.group}" not found`);
+      ctx.treeStore.assignKey(kid, { groupId: grp?.id || "" });
+      print(`Moved key ${kid} -> ${grp ? grp.name : "ungrouped"}`);
       return 0;
     }
     if (sub === "rotate") {
-      const { key, secret } = treeStore.rotateKey(positionals[2]);
-      const writeEnv = flagStr(flags, "write-env");
-      if (writeEnv) {
-        const dest = writeEnvFile(writeEnv, { [flagStr(flags, "env-key", "OPENAI_API_KEY")]: secret });
-        io.stdout.write(`Rotated ${key.id} [${maskSecret(secret)}] -> wrote ${dest}\n`);
-      } else {
-        io.stdout.write(`Rotated ${key.id}: ${flags["print-secret"] ? secret : maskSecret(secret)}\n`);
-      }
+      const res = await ctx.client.rotateKey(rest[0]);
+      if (flags["write-env"]) {
+        const written = writeEnvFile(flags["write-env"], { OPENAI_API_KEY: res.secret });
+        print(`Rotated key ${rest[0]} and updated ${written}`);
+      } else if (asJson) print(JSON.stringify(res, null, 2));
+      else print(`Rotated key ${rest[0]}\nNew secret: ${res.secret}`);
       return 0;
     }
-    if (sub === "on" || sub === "off") {
-      treeStore.updateKey(positionals[2], { off: sub === "off" });
-      io.stdout.write(`Key ${positionals[2]} turned ${sub}\n`);
+    if (sub === "off" || sub === "on") {
+      await ctx.client.setKeyEnabled(rest[0], sub === "on");
+      print(`Key ${rest[0]} -> ${sub.toUpperCase()}`);
       return 0;
     }
-    if (sub === "remove" || sub === "delete") {
-      treeStore.removeKey(positionals[2]);
-      io.stdout.write(`Removed key ${positionals[2]}\n`);
+    if (sub === "delete" || sub === "rm") {
+      await ctx.client.removeKey(rest[0]);
+      ctx.treeStore.unassignKey(rest[0]);
+      print(`Deleted Magpie key ${rest[0]}`);
       return 0;
     }
-    throw new Error(`Unknown keys subcommand: ${sub}`);
   }
 
-  throw new Error(`Unknown command: ${cmd}. Run "magpie-keyhub --help" for usage.`);
+  throw new Error(`Unknown command: ${positionals.join(" ")}. Run "magpie-keyhub --help".`);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  runCli(process.argv.slice(2))
-    .then((code) => process.exit(code))
-    .catch((err) => {
-      process.stderr.write(`Error: ${err.message}\n`);
-      process.exit(1);
-    });
+  runCli(process.argv.slice(2)).catch((err) => {
+    process.stderr.write(`Error: ${err?.message || err}\n`);
+    process.exit(1);
+  });
 }

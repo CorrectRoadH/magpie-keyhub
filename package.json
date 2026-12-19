@@ -1,7 +1,7 @@
 {
   "name": "magpie-keyhub",
   "version": "0.2.9",
-  "description": "AxonHub-style Project, API Key Group, Native Issuer & Usage Console page plugin and CLI for Magpie.",
+  "description": "Zero-proxy hierarchical Project & Key Group tree UI and CLI wrapper for native Magpie Gateway Keys.",
   "type": "module",
   "main": "./index.mjs",
   "bin": {
@@ -50,8 +50,8 @@
   "magpie": {
     "name": "KeyHub",
     "summary": {
-      "en": "AxonHub-style Project & API Key Group Console for Magpie: group keys by project templates, manage native Issuer short-lived child keys, sync policies across groups, inspect usage/cache-hit traces, and automate via built-in CLI.",
-      "zh": "类 AxonHub 的 Magpie 项目与 API Key 组控制台：按 Project 模板分组管理 Key、可视化启用原生 Issuer 签发短期子 Key、一键同步组策略、查看花费/缓存命中/请求明细，并自带同名 CLI。"
+      "en": "Zero-proxy hierarchical key tree for Magpie: organize native Magpie Gateway Keys into nested project groups, create keys with group defaults (models, aliases, limits), view Magpie-native $ spend rolled up by group, and automate via CLI.",
+      "zh": "零代理、零入侵的 Magpie Key 树形管理插件：将 Magpie 原生 Gateway Key 按项目与子组归类、按分组模板快捷创建 Key、直接汇总 Magpie 原生 $ 消耗，并自带同名 CLI。"
     },
     "page": {
       "title": "KeyHub",
@@ -70,7 +70,6 @@
     "permissions": [],
     "options": {
       "port": 3517,
-      "listenLan": false,
       "gateway": "",
       "adminKey": "",
       "publicUrl": ""

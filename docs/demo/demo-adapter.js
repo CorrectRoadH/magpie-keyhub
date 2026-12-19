@@ -1,155 +1,103 @@
-// Browser-only interactive demo adapter for magpie-keyhub v0.2 (Upstream Magpie Root -> Virtual Key Tree).
+// In-memory browser adapter for GitHub Pages interactive demo (KeyHub v0.3 zero-proxy native wrapper).
 (() => {
-  const randHex = (n) => Array.from({ length: n }, () => Math.floor(Math.random() * 16).toString(16)).join("");
-  const genSecret = () => "kh_" + randHex(32);
-  const mask = (s) => `${s.slice(0, 8)}...${s.slice(-4)}`;
-  const futureDays = (d) => new Date(Date.now() + d * 86400 * 1000).toISOString();
+  let seq = 10;
+  const groups = [
+    { id: "grp_reader", parentGroupId: "", name: "Reader", slug: "reader", description: "Reader production, dev & eval keys", owner: "team-reader", defaults: { models: ["codex/gpt-6.3-astra"], aliases: {}, budget: { period: "week", cost: 100 } } },
+    { id: "grp_reader_prod", parentGroupId: "grp_reader", name: "prod", slug: "reader-prod", description: "K3s production services", owner: "", defaults: { models: [], aliases: {}, budget: null } },
+    { id: "grp_niceeval", parentGroupId: "", name: "NiceEval", slug: "niceeval", description: "Benchmark & E2E suites", owner: "", defaults: { models: ["codex/gpt-6.3-astra", "group/deepseek-v4-1-flash"], aliases: {}, budget: { period: "week", cost: 50 } } },
+  ];
 
-  const makeSpend = (mCost) => ({
-    today: { calls: Math.round(mCost * 5), tokens: Math.round(mCost * 14000), cost: Number((mCost * 0.2).toFixed(2)) },
-    week: { calls: Math.round(mCost * 14), tokens: Math.round(mCost * 42000), cost: Number((mCost * 0.65).toFixed(2)) },
-    month: { calls: Math.round(mCost * 25), tokens: Math.round(mCost * 75000), cost: mCost },
-    total: { calls: Math.round(mCost * 40), tokens: Math.round(mCost * 120000), cost: Number((mCost * 1.5).toFixed(2)) },
-  });
+  const keys = [
+    { id: "mk_1", name: "reader-k3s", masked: "sk-magp…a3f1", off: false, groupId: "grp_reader_prod", owner: "", note: "", models: ["codex/gpt-6.3-astra"], aliases: {}, budget: { period: "week", cost: 100 }, spendByPeriod: { today: { calls: 412, tokens: 7_780_000, cost: 19.36 }, "7d": { calls: 2890, tokens: 51_640_000, cost: 133.6 }, "30d": { calls: 9840, tokens: 177_100_000, cost: 446.0 }, all: { calls: 15200, tokens: 270_000_000, cost: 682.4 } } },
+    { id: "mk_2", name: "reader-embedding", masked: "sk-magp…9c04", off: false, groupId: "grp_reader_prod", owner: "", note: "", models: ["google-vertex/gemini-embedding-001"], aliases: {}, budget: null, spendByPeriod: { today: { calls: 2150, tokens: 520_000, cost: 0.078 }, "7d": { calls: 15200, tokens: 3_600_000, cost: 0.54 }, "30d": { calls: 48200, tokens: 11_400_000, cost: 1.71 }, all: { calls: 78000, tokens: 18_500_000, cost: 2.78 } } },
+    { id: "mk_3", name: "niceeval-eval", masked: "sk-magp…5e12", off: false, groupId: "grp_niceeval", owner: "", note: "", models: ["codex/gpt-6.3-astra", "group/deepseek-v4-1-flash"], aliases: {}, budget: { period: "week", cost: 50 }, spendByPeriod: { today: { calls: 88, tokens: 1_304_000, cost: 5.64 }, "7d": { calls: 420, tokens: 5_880_000, cost: 24.84 }, "30d": { calls: 1210, tokens: 16_510_000, cost: 70.6 }, all: { calls: 2100, tokens: 28_400_000, cost: 121.0 } } },
+  ];
 
-  const db = {
-    settings: {
-      gatewayUrl: "http://127.0.0.1:3425",
-      publicUrl: "https://ai.example.com",
-      hasAdminKey: true,
-      adminKeySource: "magpie-caller-keys",
-      adminKeyName: "ai-key-admin",
-      adminKeyMasked: "sk-magp...894a",
-    },
-    magpieKeys: [{ id: "mk_keyhub", name: "keyhub", masked: "sk-magp...root", off: false }],
-    roots: [
-      {
-        id: "root_main",
-        name: "keyhub",
-        magpieKeyId: "mk_keyhub",
-        magpieKeyName: "keyhub",
-        magpieKeyMasked: "sk-magp...root",
-        description: "Single upstream Magpie key backing the entire virtual key tree",
-        budget: { period: "month", cost: 500 },
-        hasSecret: true,
-        isDefault: true,
-      },
-    ],
-    groups: [
-      {
-        id: "grp_reader",
-        rootId: "root_main",
-        parentGroupId: "",
-        name: "Reader",
-        slug: "reader",
-        description: "Reader production, dev & eval services",
-        color: "#3b82f6",
-        owner: "team-reader",
-        purpose: "prod",
-        off: false,
-        policy: { models: ["codex/gpt-6.3-astra", "google-vertex/gemini-embedding-001"], aliases: {}, budget: { period: "week", cost: 100 } },
-      },
-      {
-        id: "grp_eval",
-        rootId: "root_main",
-        parentGroupId: "",
-        name: "Eval & Sandboxes",
-        slug: "eval",
-        description: "Shared weekly cap for benchmark runners & CI",
-        color: "#8b5cf6",
-        owner: "",
-        purpose: "eval",
-        off: false,
-        policy: { models: ["codex/gpt-6.3-astra", "codex/gpt-6-luna"], aliases: {}, budget: { period: "week", cost: 80 } },
-      },
-    ],
-    keys: [
-      { id: "vk_1", rootId: "root_main", groupId: "grp_reader", name: "reader-k3s", masked: "kh_7f2a1...91c4", owner: "team-reader", purpose: "prod", off: false, expiresAt: "", policy: { models: [], budget: { period: "week", cost: 80 } }, _mCost: 42.5 },
-      { id: "vk_2", rootId: "root_main", groupId: "grp_reader", name: "reader-eval", masked: "kh_4e21a...77b8", owner: "alice", purpose: "eval", off: false, expiresAt: futureDays(6), policy: { models: ["codex/gpt-6.3-astra"], budget: { period: "week", cost: 20 } }, _mCost: 8.6 },
-      { id: "vk_3", rootId: "root_main", groupId: "grp_eval", name: "niceeval-run", masked: "kh_9c10b...aa02", owner: "ci", purpose: "eval", off: false, expiresAt: futureDays(2), policy: { models: [], budget: { period: "week", cost: 40 } }, _mCost: 22.4 },
-    ],
-  };
+  const models = ["group/deepseek-v4-1-flash", "group/fast-json", "codex/gpt-6.3-astra", "codex/gpt-6-luna", "google-vertex/gemini-embedding-001"];
+  const settings = { gatewayUrl: "http://127.0.0.1:3425", publicUrl: "https://magpie.example.com" };
 
-  function sumSpend(list) {
-    const out = makeSpend(0);
-    for (const x of list) {
-      for (const w of ["today", "week", "month", "total"]) {
-        out[w].calls += x.spend[w].calls;
-        out[w].tokens += x.spend[w].tokens;
-        out[w].cost = Number((out[w].cost + x.spend[w].cost).toFixed(2));
+  function subtreeIds(gid) {
+    const out = new Set([gid]);
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const g of groups) {
+        if (g.parentGroupId && out.has(g.parentGroupId) && !out.has(g.id)) { out.add(g.id); changed = true; }
       }
     }
     return out;
   }
 
-  function buildState() {
-    const keys = db.keys.map((k) => ({ ...k, spend: makeSpend(k._mCost || 0) }));
-    const groups = db.groups.map((g) => ({
-      ...g,
-      spend: sumSpend(keys.filter((k) => k.groupId === g.id)),
-    }));
-    const roots = db.roots.map((r) => ({
-      ...r,
-      spend: sumSpend(keys.filter((k) => k.rootId === r.id)),
-    }));
-    return {
-      version: 2,
-      mock: true,
-      connected: true,
-      listenLan: false,
-      configDir: "~/.config/magpie (browser demo)",
-      settings: db.settings,
-      spendSummary: sumSpend(keys),
-      roots,
-      groups,
-      keys,
-      magpieKeys: db.magpieKeys,
-      models: ["codex/gpt-6.3-astra", "codex/gpt-6-luna", "google-vertex/gemini-embedding-001"],
-    };
+  function snapshot(period = "30d") {
+    const outKeys = keys.map((k) => ({ ...k, spend: k.spendByPeriod[period] || { calls: 0, tokens: 0, cost: 0 } }));
+    const spendSummary = outKeys.reduce((a, k) => ({ calls: a.calls + k.spend.calls, tokens: a.tokens + k.spend.tokens, cost: Number((a.cost + k.spend.cost).toFixed(4)) }), { calls: 0, tokens: 0, cost: 0 });
+    const outGroups = groups.map((g) => {
+      const ids = subtreeIds(g.id);
+      const mem = outKeys.filter((k) => k.groupId && ids.has(k.groupId));
+      const spend = mem.reduce((a, k) => ({ calls: a.calls + k.spend.calls, tokens: a.tokens + k.spend.tokens, cost: Number((a.cost + k.spend.cost).toFixed(4)) }), { calls: 0, tokens: 0, cost: 0 });
+      return { ...g, allPaused: mem.length > 0 && mem.every((k) => k.off), spend };
+    });
+    return { version: 3, mock: false, connected: true, canWrite: true, period, settings, spendSummary, groups: outGroups, keys: outKeys, models };
   }
 
   window.__KEYHUB_DEMO_API__ = async (method, relPath, body = {}) => {
-    const [p] = relPath.split("?");
-    if (method === "GET" && p === "/state") return buildState();
+    const [p, qs] = relPath.split("?");
+    const sp = new URLSearchParams(qs || "");
+    if (method === "GET" && p === "/state") return snapshot(sp.get("period") || "30d");
     if (method === "PUT" && p === "/settings") {
-      Object.assign(db.settings, { gatewayUrl: body.gatewayUrl || db.settings.gatewayUrl, publicUrl: body.publicUrl || db.settings.publicUrl });
-      return { settings: db.settings, ping: { ok: true } };
-    }
-    if (method === "POST" && p === "/roots") {
-      const r = { id: "root_" + randHex(5), name: body.name || "keyhub", magpieKeyId: "mk_" + randHex(4), magpieKeyName: body.name || "keyhub", magpieKeyMasked: "sk-magp..." + randHex(4), description: body.description || "", budget: body.budget || null, hasSecret: true, isDefault: db.roots.length === 0 };
-      db.roots.push(r);
-      return { root: r };
+      if (body.publicUrl !== undefined) settings.publicUrl = body.publicUrl;
+      if (body.gatewayUrl !== undefined) settings.gatewayUrl = body.gatewayUrl;
+      return { settings, ping: { ok: true } };
     }
     if (method === "POST" && p === "/groups") {
-      const g = { id: "grp_" + randHex(5), rootId: body.rootId || db.roots[0]?.id || "", parentGroupId: body.parentGroupId || "", name: body.name || "Group", slug: (body.slug || body.name || "grp").toLowerCase().replace(/[^a-z0-9-]+/g, "-"), description: body.description || "", color: body.color || "#3b82f6", owner: body.owner || "", purpose: body.purpose || "", off: false, policy: body.policy || {} };
-      db.groups.push(g);
+      const g = { id: "grp_" + ++seq, parentGroupId: body.parentGroupId || "", name: body.name || "Group", slug: (body.name || "group").toLowerCase().replace(/\W+/g, "-"), description: body.description || "", owner: body.owner || "", defaults: body.defaults || { models: [], aliases: {}, budget: null } };
+      groups.push(g);
       return { group: g };
     }
-    const gm = p.match(/^\/groups\/([^/]+)$/);
-    if (gm) {
-      const idx = db.groups.findIndex((g) => g.id === gm[1]);
-      if (method === "PUT" && idx >= 0) { db.groups[idx] = { ...db.groups[idx], ...body }; return { group: db.groups[idx] }; }
-      if (method === "DELETE" && idx >= 0) { const [rem] = db.groups.splice(idx, 1); return { removed: rem }; }
+    const gTog = p.match(/^\/groups\/([^/]+)\/toggle$/);
+    if (gTog && method === "POST") {
+      const ids = subtreeIds(gTog[1]);
+      let n = 0;
+      for (const k of keys) { if (k.groupId && ids.has(k.groupId)) { k.off = !body.enabled; n++; } }
+      return { updated: n, enabled: Boolean(body.enabled) };
+    }
+    const gSync = p.match(/^\/groups\/([^/]+)\/sync-defaults$/);
+    if (gSync && method === "POST") {
+      const g = groups.find((x) => x.id === gSync[1]);
+      const ids = subtreeIds(gSync[1]);
+      let n = 0;
+      for (const k of keys) { if (k.groupId && ids.has(k.groupId) && g) { k.models = [...(g.defaults?.models || [])]; k.budget = g.defaults?.budget || null; n++; } }
+      return { synced: n };
+    }
+    const gM = p.match(/^\/groups\/([^/]+)$/);
+    if (gM) {
+      const i = groups.findIndex((x) => x.id === gM[1]);
+      if (method === "PUT" && i >= 0) { groups[i] = { ...groups[i], ...body }; return { group: groups[i] }; }
+      if (method === "DELETE" && i >= 0) {
+        const t = groups.splice(i, 1)[0];
+        for (const k of keys) if (k.groupId === t.id) k.groupId = t.parentGroupId;
+        return { removed: t };
+      }
     }
     if (method === "POST" && p === "/keys") {
-      const secret = body.secret || genSecret();
-      const k = { id: "vk_" + randHex(6), rootId: body.rootId || db.roots[0]?.id || "", groupId: body.groupId || "", name: body.name || "new-key", masked: mask(secret), owner: body.owner || "", purpose: body.purpose || "", off: false, expiresAt: body.ttl ? futureDays(7) : "", policy: body.policy || {}, _mCost: 0 };
-      db.keys.push(k);
+      const secret = `sk-magpie-key-demo-${Math.random().toString(16).slice(2, 14)}`;
+      const k = { id: "mk_" + ++seq, name: body.name || "new-key", masked: `${secret.slice(0, 10)}…${secret.slice(-4)}`, off: false, groupId: body.groupId || "", owner: body.owner || "", note: body.note || "", models: body.models || [], aliases: body.aliases || {}, budget: body.budget || null, spendByPeriod: {} };
+      keys.push(k);
       return { key: k, secret };
     }
-    const km = p.match(/^\/keys\/([^/]+)$/);
-    if (km) {
-      const idx = db.keys.findIndex((k) => k.id === km[1]);
-      if (method === "PUT" && idx >= 0) { db.keys[idx] = { ...db.keys[idx], ...body }; return { key: db.keys[idx] }; }
-      if (method === "DELETE" && idx >= 0) { const [rem] = db.keys.splice(idx, 1); return { removed: rem }; }
+    const kRot = p.match(/^\/keys\/([^/]+)\/rotate$/);
+    if (kRot && method === "POST") {
+      const k = keys.find((x) => x.id === kRot[1]);
+      const secret = `sk-magpie-key-rot-${Math.random().toString(16).slice(2, 14)}`;
+      if (k) k.masked = `${secret.slice(0, 10)}…${secret.slice(-4)}`;
+      return { secret };
     }
-    const rm = p.match(/^\/keys\/([^/]+)\/rotate$/);
-    if (rm && method === "POST") {
-      const k = db.keys.find((x) => x.id === rm[1]);
-      const secret = genSecret();
-      if (k) k.masked = mask(secret);
-      return { key: k, secret };
+    const kM = p.match(/^\/keys\/([^/]+)$/);
+    if (kM) {
+      const i = keys.findIndex((x) => x.id === kM[1]);
+      if (method === "PUT" && i >= 0) { keys[i] = { ...keys[i], ...body }; return { ok: true }; }
+      if (method === "DELETE" && i >= 0) { keys.splice(i, 1); return { removed: kM[1] }; }
     }
-    return {};
+    throw new Error("Unsupported demo action");
   };
 })();
