@@ -123,14 +123,32 @@
     const cutoff = days > 0 ? Date.now() - days * 86400 * 1000 : 0;
     const keys = db.keys.map((k) => {
       const p = resolveProj(k);
-      return { ...k, projectId: p?.id || "", projectName: p?.name || "", projectColor: p?.color || "", hasStoredIssuerSecret: Boolean(k.issues) };
+      const usedCost = k.limit?.usedCost || 0;
+      return {
+        ...k,
+        projectId: p?.id || "",
+        projectName: p?.name || "",
+        projectColor: p?.color || "",
+        hasStoredIssuerSecret: Boolean(k.issues),
+        used: k.limit ? { period: k.limit.period, cost: usedCost } : null,
+        spend: {
+          today: { calls: Math.round(usedCost * 4), tokens: Math.round(usedCost * 12000), cost: Number((usedCost * 0.25).toFixed(2)) },
+          month: { calls: Math.round(usedCost * 18), tokens: Math.round(usedCost * 65000), cost: usedCost },
+          total: { calls: Math.round(usedCost * 25), tokens: Math.round(usedCost * 90000), cost: Number((usedCost * 1.4).toFixed(2)) },
+        },
+      };
     });
+    const sumSp = (arr) => {
+      const o = { today: { calls: 0, tokens: 0, cost: 0 }, month: { calls: 0, tokens: 0, cost: 0 }, total: { calls: 0, tokens: 0, cost: 0 } };
+      for (const k of arr) for (const b of ["today", "month", "total"]) { o[b].calls += k.spend[b].calls; o[b].tokens += k.spend[b].tokens; o[b].cost += k.spend[b].cost; }
+      return o;
+    };
     const projects = db.projects.map((p) => {
       const mem = keys.filter((k) => k.projectId === p.id);
       const ik = p.issuerKeyId ? keys.find((k) => k.id === p.issuerKeyId) : null;
       return {
         ...p,
-        stats: { totalKeys: mem.length, activeKeys: mem.filter((x) => !x.off).length, hasIssuerSecret: Boolean(ik) },
+        stats: { totalKeys: mem.length, activeKeys: mem.filter((x) => !x.off).length, hasIssuerSecret: Boolean(ik), spend: sumSp(mem) },
         issuerKey: ik ? { id: ik.id, name: ik.name, masked: ik.masked, issues: ik.issues, off: ik.off, limit: ik.limit, childCount: keys.filter((x) => x.issuer === ik.id).length } : null,
       };
     });
@@ -196,6 +214,7 @@
       connected: true,
       configDir: "~/.config/magpie (browser demo)",
       settings: db.settings,
+      spendSummary: sumSp(keys),
       projects,
       keys,
       accountNames: db.accountNames,

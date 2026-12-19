@@ -13,48 +13,35 @@
       <div class="head-row">
         <div class="head-left">
           <nav class="seg-nav" id="nav" role="tablist">
-            <button class="nav-item active" data-tab="overview" role="tab">
-              <span data-i18n="navOverview">总览</span>
-            </button>
-            <button class="nav-item" data-tab="projects" role="tab">
-              <span data-i18n="navProjects">项目组</span>
-              <span class="nav-badge" id="badge-projects">0</span>
-            </button>
-            <button class="nav-item" data-tab="keys" role="tab">
-              <span data-i18n="navKeys">API Keys</span>
+            <button class="nav-item active" data-tab="tree" role="tab">
+              <span data-i18n="navTree">Key 树</span>
               <span class="nav-badge" id="badge-keys">0</span>
-            </button>
-            <button class="nav-item" data-tab="requests" role="tab">
-              <span data-i18n="navRequests">请求明细</span>
-            </button>
-            <button class="nav-item" data-tab="groups" role="tab">
-              <span data-i18n="navGroups">账号与路由</span>
             </button>
             <button class="nav-item" data-tab="settings" role="tab">
               <span data-i18n="navSettings">设置</span>
             </button>
           </nav>
           <span class="mode-tag" id="mode-tag" hidden>DEMO</span>
-        </div>
-
-        <div class="head-right">
           <div class="conn-pill" id="conn-pill" title="Magpie connection status">
             <span class="dot"></span>
             <span id="conn-label">Connecting…</span>
           </div>
-          <select id="days-select" class="select sm" aria-label="Time range">
-            <option value="1">24h</option>
-            <option value="7" selected>7d</option>
-            <option value="30">30d</option>
-            <option value="0">All</option>
+        </div>
+
+        <div class="head-right">
+          <select id="days-select" class="select sm" aria-label="Spend window">
+            <option value="1">Today</option>
+            <option value="30" selected>Month</option>
+            <option value="0">Total</option>
           </select>
           <button class="btn sm" id="btn-refresh" data-i18n="refresh">刷新</button>
+          <button class="btn sm" id="btn-new-project" data-i18n="newProject">+ 项目组</button>
           <button class="btn primary sm" id="btn-quick-create" data-i18n="newKey">+ 新建 Key</button>
           <button class="icon-btn" id="btn-lang" title="Switch language">EN</button>
           <button class="icon-btn" id="btn-theme" title="Toggle theme">☀</button>
         </div>
       </div>
-      <h1 id="page-title" class="sr-only">Overview</h1>
+      <h1 id="page-title" class="sr-only">Key Tree</h1>
     </header>
 
     <div id="banner" class="banner" hidden></div>

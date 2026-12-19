@@ -437,16 +437,47 @@ html, body {
 .sub-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   min-height: 44px;
-  padding: 7px 14px 7px 38px;
+  padding: 7px 14px 7px 34px;
   border-top: 1px solid var(--line-2);
+  position: relative;
 }
-.sub-row:first-of-type { border-top: 0; }
+.sub-row::before {
+  content: "";
+  position: absolute;
+  left: 20px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.sub-row.child-row {
+  padding-left: 58px;
+  background: var(--bg);
+}
+.sub-row.child-row::before {
+  left: 44px;
+}
 .sub-row:hover { background: var(--card); }
 .sub-row .who { min-width: 0; flex: 1 1 auto; }
 .sub-row .name { font-size: 12.5px; font-weight: 500; }
-.sub-row .sub { font-size: 11px; color: var(--muted); font-family: var(--code); margin-top: 1px; }
+.sub-row .sub { font-size: 11px; color: var(--muted); font-family: var(--code); margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tree-branch { color: var(--faint); font-family: var(--code); font-size: 11px; flex: none; user-select: none; }
+.summary-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 14px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.summary-strip .s-item { display: inline-flex; align-items: baseline; gap: 6px; }
+.summary-strip b { font-size: 14px; font-weight: 600; font-family: var(--code); color: var(--fg); }
 .proj-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
 
 /* Chips */
