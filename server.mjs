@@ -175,7 +175,8 @@ export async function startServer(opts = {}) {
     });
   };
 
-  const getUsageRecords = (days = 7) => (mock ? mock.readUsageRecords() : usageReader.readRecords({ days }));
+  const getUsageRecords = (days = 7, fresh = false) =>
+    mock ? mock.readUsageRecords() : usageReader.readRecords({ days, fresh });
 
   const loadSnapshot = async () => {
     const projects = projectStore.list();
@@ -190,19 +191,21 @@ export async function startServer(opts = {}) {
     let connectError = "";
 
     try {
-      keysResp = await client.listKeys();
-      connected = true;
-      try {
-        const m = await client.listModels();
-        models = extractModelNames(m);
-      } catch {
-        models = [];
+      const [kRes, mRes, rgRes] = await Promise.allSettled([
+        client.listKeys(),
+        client.listModels(),
+        client.listRoutingGroups(),
+      ]);
+      if (kRes.status === "fulfilled") {
+        keysResp = kRes.value;
+        connected = true;
+      } else {
+        throw kRes.reason;
       }
-      try {
-        const rg = await client.listRoutingGroups();
+      if (mRes.status === "fulfilled") models = extractModelNames(mRes.value);
+      if (rgRes.status === "fulfilled") {
+        const rg = rgRes.value;
         routingGroups = Array.isArray(rg?.groups) ? rg.groups : Array.isArray(rg) ? rg : [];
-      } catch {
-        routingGroups = [];
       }
     } catch (err) {
       connectError = err.message || "Unable to connect to Magpie Management API";
@@ -233,6 +236,7 @@ export async function startServer(opts = {}) {
       const childKeys = memberKeys.filter((k) => Boolean(k.issuer));
       const activeKeys = memberKeys.filter((k) => !k.off);
       const issuerKey = p.issuerKeyId ? enrichedKeys.find((k) => k.id === p.issuerKeyId) || null : null;
+      const spend = sumKeySpend(memberKeys);
       return {
         ...p,
         stats: {
@@ -241,6 +245,7 @@ export async function startServer(opts = {}) {
           staticKeys: staticKeys.length,
           childKeys: childKeys.length,
           hasIssuerSecret: Boolean(p.issuerKeyId && (savedSecretIds.has(p.issuerKeyId) || discoverMagpieKeySecret(configDir, p.issuerKeyId))),
+          spend,
         },
         issuerKey: issuerKey
           ? {
@@ -250,6 +255,7 @@ export async function startServer(opts = {}) {
               issues: Boolean(issuerKey.issues),
               off: Boolean(issuerKey.off),
               limit: issuerKey.limit || null,
+              used: issuerKey.used || null,
               childCount: childCountByIssuer.get(issuerKey.id) || 0,
             }
           : null,
@@ -257,6 +263,7 @@ export async function startServer(opts = {}) {
     });
 
     const auth = resolveAdminAuth();
+    const totalSpend = sumKeySpend(enrichedKeys);
     return {
       mock: mockMode,
       connected,
@@ -270,6 +277,7 @@ export async function startServer(opts = {}) {
         adminKeyName: auth.name,
         adminKeyMasked: maskSecret(auth.secret),
       },
+      spendSummary: totalSpend,
       projects: enrichedProjects,
       keys: enrichedKeys,
       accountNames: keysResp?.accountNames || {},
@@ -304,12 +312,16 @@ export async function startServer(opts = {}) {
           return sendJson(res, 401, { error: "Unauthorized: invalid or missing KeyHub token" }, req);
         }
 
-        // ---- State & Settings ----
+        // ---- State & Settings (fast path: skips usage.jsonl unless ?includeUsage=1) ----
         if (method === "GET" && pathname === "/api/state") {
           const snapshot = await loadSnapshot();
+          const includeUsage = url.searchParams.get("includeUsage") === "1";
+          if (!includeUsage) {
+            return sendJson(res, 200, snapshot, req);
+          }
           const days = parseInt(url.searchParams.get("days") || "7", 10);
           const effectiveDays = Number.isNaN(days) ? 7 : days;
-          const usage = summarizeUsage(getUsageRecords(effectiveDays), {
+          const usage = summarizeUsage(getUsageRecords(effectiveDays, url.searchParams.get("fresh") === "1"), {
             keys: snapshot.keys,
             projects: snapshot.projects,
             days: effectiveDays,
@@ -325,7 +337,7 @@ export async function startServer(opts = {}) {
           const projectId = url.searchParams.get("projectId") || "";
           const keyId = url.searchParams.get("keyId") || "";
           const limit = Math.min(500, parseInt(url.searchParams.get("limit") || "150", 10) || 150);
-          const usage = summarizeUsage(getUsageRecords(effectiveDays), {
+          const usage = summarizeUsage(getUsageRecords(effectiveDays, url.searchParams.get("fresh") === "1"), {
             keys: snapshot.keys,
             projects: snapshot.projects,
             days: effectiveDays,
@@ -655,6 +667,29 @@ export async function startServer(opts = {}) {
 
   if (opts.returnServer) return service;
   return actualPort;
+}
+
+function sumKeySpend(keys) {
+  const out = {
+    today: { calls: 0, tokens: 0, cost: 0 },
+    month: { calls: 0, tokens: 0, cost: 0 },
+    total: { calls: 0, tokens: 0, cost: 0 },
+  };
+  for (const k of keys || []) {
+    const sp = k?.spend;
+    if (!sp) continue;
+    for (const bucket of ["today", "month", "total"]) {
+      const b = sp[bucket];
+      if (!b) continue;
+      out[bucket].calls += Number(b.calls) || 0;
+      out[bucket].tokens += Number(b.tokens) || 0;
+      out[bucket].cost += Number(b.cost) || 0;
+    }
+  }
+  for (const bucket of ["today", "month", "total"]) {
+    out[bucket].cost = Number(out[bucket].cost.toFixed(6));
+  }
+  return out;
 }
 
 function extractModelNames(resp) {

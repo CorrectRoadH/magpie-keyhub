@@ -156,6 +156,8 @@
     tab: params.get("tab") || "overview",
     days: 7,
     data: null,
+    usage: null,
+    usageLoading: false,
     keyFilterType: "all",
     keyFilterProject: "",
     keySearch: "",
@@ -260,14 +262,44 @@
     document.getElementById("modal-backdrop").hidden = true;
   }
 
-  // ---- Data Loading ----
-  async function loadAll() {
+  // ---- Official Magpie skeleton placeholders ----
+  function renderLoadingSkeleton(root) {
+    root.innerHTML = `
+      <div class="kpi-grid">
+        ${Array.from({ length: 4 }, () => `<div class="kpi loading-kpi"><span class="skeleton sk-label"></span><span class="skeleton sk-number"></span><span class="skeleton sk-sub"></span></div>`).join("")}
+      </div>
+      <div class="grid-2">
+        <section class="panel skeleton-card"><span class="skeleton sk-title"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></section>
+        <section class="panel skeleton-card"><span class="skeleton sk-title"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></section>
+      </div>
+      <section class="panel skeleton-card"><span class="skeleton sk-title"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></section>
+    `;
+  }
+
+  // ---- Data Loading (2-phase: fast /api/state ~90ms, async /api/usage in background) ----
+  async function loadAll({ fresh = false } = {}) {
+    const root = document.getElementById("content");
+    if (!state.data && root) renderLoadingSkeleton(root);
     try {
-      state.data = await api("GET", `/state?days=${state.days}`);
+      state.data = await api("GET", "/state");
       renderChrome();
       renderTab();
+      loadUsageAsync({ fresh });
     } catch (err) {
       toast(err.message, "err");
+    }
+  }
+
+  async function loadUsageAsync({ fresh = false } = {}) {
+    state.usageLoading = true;
+    try {
+      const qs = `/usage?days=${state.days}${fresh ? "&fresh=1" : ""}`;
+      state.usage = await api("GET", qs);
+    } catch {
+      // keep existing usage if background refresh fails
+    } finally {
+      state.usageLoading = false;
+      if (state.data) renderTab();
     }
   }
 
@@ -353,8 +385,7 @@
   function renderTab() {
     const root = document.getElementById("content");
     if (!state.data) {
-      root.innerHTML = `<div class="empty">Loading…</div>`;
-      return;
+      return renderLoadingSkeleton(root);
     }
     if (state.tab === "overview") return renderOverview(root);
     if (state.tab === "projects") return renderProjects(root);
@@ -366,34 +397,64 @@
 
   // ---- TAB: OVERVIEW ----
   function renderOverview(root) {
-    const { usage, keys, projects } = state.data;
+    const { keys, projects, spendSummary } = state.data;
+    const usage = state.usage || state.data.usage;
     const tot = usage?.totals || {};
     const activeKeys = keys.filter((k) => !k.off).length;
     const issuerCount = keys.filter((k) => k.issues).length;
     const childCount = keys.filter((k) => k.issuer).length;
 
-    const days = usage?.byDay || [];
-    const maxDayCost = Math.max(0.001, ...days.map((d) => d.cost));
-    const dayBars = days.length
-      ? days
-          .map(
-            (d) => `<div class="bar-col" title="${esc(d.day)}: ${fmtUsd(d.cost)} (${d.calls} calls)">
-              <div class="bar-val">${fmtUsd(d.cost)}</div>
-              <div class="bar-fill" style="height:${Math.max(6, Math.round((d.cost / maxDayCost) * 100))}%"></div>
-              <div class="bar-lbl">${esc(d.day.slice(5))}</div>
-            </div>`,
-          )
-          .join("")
-      : `<div class="empty" style="width:100%">${esc(t("noData"))}</div>`;
+    const spendBucket = state.days === 1 ? spendSummary?.today : state.days === 0 ? spendSummary?.total : spendSummary?.month;
+    const displayCost = (spendBucket?.cost || 0) > 0 ? spendBucket.cost : (tot.cost || 0);
+    const displayCalls = (spendBucket?.calls || 0) > 0 ? spendBucket.calls : (tot.calls || 0);
+    const displayTokens = (spendBucket?.tokens || 0) > 0 ? spendBucket.tokens : (tot.totalTokens || 0);
+    const spendWindowLabel = state.days === 1 ? "Today" : state.days === 0 ? "All-time" : "This month";
 
-    const projRows = usage?.byProject || [];
-    const maxProjCost = Math.max(0.001, ...projRows.map((p) => p.cost));
-    const projHtml = projRows.length
-      ? projRows
+    const usageSkel = `<div class="skeleton-card"><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></div>`;
+
+    // Spend by project from authoritative Magpie key spend first, falling back to usage.jsonl
+    const projSpendList = projects
+      .map((p) => {
+        const b = state.days === 1 ? p.stats?.spend?.today : state.days === 0 ? p.stats?.spend?.total : p.stats?.spend?.month;
+        const uProj = (usage?.byProject || []).find((x) => x.id === p.id);
+        return {
+          id: p.id,
+          name: p.name,
+          color: p.color,
+          cost: (b?.cost || 0) > 0 ? b.cost : (uProj?.cost || 0),
+          calls: (b?.calls || 0) > 0 ? b.calls : (uProj?.calls || 0),
+          cacheHitRate: uProj?.cacheHitRate,
+        };
+      })
+      .filter((x) => x.cost > 0 || x.calls > 0);
+    const unassignedKeys = keys.filter((k) => !k.projectId);
+    if (unassignedKeys.length) {
+      let uCost = 0, uCalls = 0;
+      for (const k of unassignedKeys) {
+        const b = state.days === 1 ? k.spend?.today : state.days === 0 ? k.spend?.total : k.spend?.month;
+        uCost += b?.cost || 0;
+        uCalls += b?.calls || 0;
+      }
+      const uRec = (usage?.byProject || []).find((x) => x.id === "__unassigned__");
+      if (uCost > 0 || uCalls > 0 || uRec) {
+        projSpendList.push({
+          id: "__unassigned__",
+          name: "Unassigned",
+          color: "#64748b",
+          cost: uCost > 0 ? uCost : (uRec?.cost || 0),
+          calls: uCalls > 0 ? uCalls : (uRec?.calls || 0),
+          cacheHitRate: uRec?.cacheHitRate,
+        });
+      }
+    }
+    projSpendList.sort((a, b) => b.cost - a.cost || b.calls - a.calls);
+    const maxProjCost = Math.max(0.001, ...projSpendList.map((p) => p.cost));
+    const projHtml = projSpendList.length
+      ? projSpendList
           .map(
             (p) => `<div class="dist-row">
               <div class="dist-top">
-                <span><span class="proj-dot" style="display:inline-block;background:${esc(p.color)};margin-right:6px"></span><strong>${esc(p.name)}</strong> <span class="dim">(${p.calls} calls · ${fmtPct(p.cacheHitRate)} cache)</span></span>
+                <span><span class="proj-dot" style="display:inline-block;background:${esc(p.color)};margin-right:6px"></span><strong>${esc(p.name)}</strong> <span class="dim">(${fmtNum(p.calls)} calls${p.cacheHitRate !== undefined ? ` · ${fmtPct(p.cacheHitRate)} cache` : ""})</span></span>
                 <span class="mono">${fmtUsd(p.cost)}</span>
               </div>
               <div class="dist-track"><div class="dist-bar" style="width:${Math.max(4, Math.round((p.cost / maxProjCost) * 100))}%;background:${esc(p.color)}"></div></div>
@@ -402,43 +463,66 @@
           .join("")
       : `<div class="empty">${esc(t("noData"))}</div>`;
 
+    const days = usage?.byDay || [];
+    const maxDayVal = Math.max(0.001, ...days.map((d) => (d.cost > 0 ? d.cost : d.calls)));
+    const dayBars = !usage && state.usageLoading
+      ? usageSkel
+      : days.length
+        ? days
+            .map((d) => {
+              const v = d.cost > 0 ? d.cost : d.calls;
+              return `<div class="bar-col" title="${esc(d.day)}: ${d.cost > 0 ? fmtUsd(d.cost) : `${fmtNum(d.calls)} calls`}">
+                <div class="bar-val">${d.cost > 0 ? fmtUsd(d.cost) : fmtNum(d.calls)}</div>
+                <div class="bar-fill" style="height:${Math.max(6, Math.round((v / maxDayVal) * 100))}%"></div>
+                <div class="bar-lbl">${esc(d.day.slice(5))}</div>
+              </div>`;
+            })
+            .join("")
+        : `<div class="empty" style="width:100%">${esc(t("noData"))}</div>`;
+
     const modelRows = (usage?.byModel || []).slice(0, 8);
-    const modelTable = modelRows.length
-      ? `<table>
-          <thead><tr><th>Model</th><th>Provider</th><th>Calls</th><th>Cache Hit</th><th>Avg TTFT</th><th>Spend</th></tr></thead>
-          <tbody>
-            ${modelRows
-              .map(
-                (m) => `<tr>
-                  <td class="mono">${esc(m.model)}</td>
-                  <td class="muted">${esc(m.provider || "-")}</td>
-                  <td class="mono">${fmtNum(m.calls)}</td>
-                  <td><span class="chip ${m.cacheHitRate >= 0.6 ? "green" : "amber"}">${fmtPct(m.cacheHitRate)}</span></td>
-                  <td class="mono muted">${m.avgTtftMs ? `${m.avgTtftMs}ms` : "-"}</td>
-                  <td class="mono">${fmtUsd(m.cost)}</td>
-                </tr>`,
-              )
-              .join("")}
-          </tbody>
-        </table>`
-      : `<div class="empty">${esc(t("noData"))}</div>`;
+    const modelTable = !usage && state.usageLoading
+      ? `<div style="padding:14px">${usageSkel}</div>`
+      : modelRows.length
+        ? `<table>
+            <thead><tr><th>Model</th><th>Provider</th><th>Calls</th><th>Tokens</th><th>Cache Hit</th><th>Avg TTFT</th></tr></thead>
+            <tbody>
+              ${modelRows
+                .map(
+                  (m) => `<tr>
+                    <td class="mono">${esc(m.model)}</td>
+                    <td class="muted">${esc(m.provider || "-")}</td>
+                    <td class="mono">${fmtNum(m.calls)}</td>
+                    <td class="mono muted">${fmtNum(m.totalTokens)}</td>
+                    <td><span class="chip ${m.cacheHitRate >= 0.6 ? "green" : "amber"}">${fmtPct(m.cacheHitRate)}</span></td>
+                    <td class="mono muted">${m.avgTtftMs ? `${m.avgTtftMs}ms` : "-"}</td>
+                  </tr>`,
+                )
+                .join("")}
+            </tbody>
+          </table>`
+        : `<div class="empty">${esc(t("noData"))}</div>`;
+
+    const cacheKpi = !usage && state.usageLoading
+      ? `<span class="skeleton sk-number" style="margin:4px 0"></span><span class="skeleton sk-sub"></span>`
+      : `<div class="kpi-val" style="color:var(--green)">${fmtPct(tot.cacheHitRate)}</div>
+         <div class="kpi-sub">${fmtNum(tot.cacheRead)} cached prompt tokens</div>`;
 
     root.innerHTML = `
       <div class="kpi-grid">
         <div class="kpi">
-          <div class="kpi-label">${esc(t("totalSpend"))}</div>
-          <div class="kpi-val">${fmtUsd(tot.cost)}</div>
-          <div class="kpi-sub">${fmtNum(tot.totalTokens)} tokens</div>
+          <div class="kpi-label">${esc(t("totalSpend"))} (${spendWindowLabel})</div>
+          <div class="kpi-val">${fmtUsd(displayCost)}</div>
+          <div class="kpi-sub">${fmtNum(displayTokens)} tokens</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">${esc(t("totalRequests"))}</div>
-          <div class="kpi-val">${fmtNum(tot.calls)}</div>
-          <div class="kpi-sub">${esc(t("recentErrors"))}: ${fmtNum(tot.errors)} · avg ${tot.avgMs || 0}ms</div>
+          <div class="kpi-val">${fmtNum(displayCalls)}</div>
+          <div class="kpi-sub">${usage ? `${esc(t("recentErrors"))}: ${fmtNum(tot.errors)} · avg ${tot.avgMs || 0}ms` : spendWindowLabel}</div>
         </div>
         <div class="kpi">
           <div class="kpi-label">${esc(t("cacheHitRate"))}</div>
-          <div class="kpi-val" style="color:var(--green)">${fmtPct(tot.cacheHitRate)}</div>
-          <div class="kpi-sub">${fmtNum(tot.cacheRead)} cached prompt tokens</div>
+          ${cacheKpi}
         </div>
         <div class="kpi">
           <div class="kpi-label">${esc(t("activeKeys"))}</div>
@@ -453,13 +537,13 @@
           <div class="bar-chart">${dayBars}</div>
         </section>
         <section class="panel">
-          <div class="panel-head"><h2>${esc(t("spendByProject"))}</h2></div>
+          <div class="panel-head"><h2>${esc(t("spendByProject"))}</h2><span class="panel-sub">${spendWindowLabel}</span></div>
           <div class="dist-list">${projHtml}</div>
         </section>
       </div>
 
       <section class="panel">
-        <div class="panel-head"><h2>${esc(t("topModels"))}</h2></div>
+        <div class="panel-head"><h2>${esc(t("topModels"))}</h2><span class="panel-sub">Recent ${state.days ? `${state.days}d` : "All"} tail</span></div>
         <div class="table-wrap">${modelTable}</div>
       </section>
     `;
@@ -467,13 +551,16 @@
 
   // ---- TAB: PROJECTS (KEY GROUPS) ----
   function renderProjects(root) {
-    const { projects, usage } = state.data;
+    const { projects } = state.data;
+    const usage = state.usage || state.data.usage;
     const spendByProj = new Map((usage?.byProject || []).map((p) => [p.id, p]));
 
     const cards = projects.length
       ? projects
           .map((p) => {
             const u = spendByProj.get(p.id);
+            const spB = state.days === 1 ? p.stats?.spend?.today : state.days === 0 ? p.stats?.spend?.total : p.stats?.spend?.month;
+            const projCost = (spB?.cost || 0) > 0 ? spB.cost : (u?.cost || 0);
             const pol = p.policy || {};
             const budgetStr = pol.limit
               ? `${pol.limit.cost ? `$${pol.limit.cost}` : `${fmtNum(pol.limit.tokens)} tok`}/${pol.limit.period}`
@@ -500,8 +587,8 @@
                   <div class="val">${p.stats.activeKeys}/${p.stats.totalKeys}</div>
                 </div>
                 <div class="proj-stat">
-                  <div class="lbl">Spend (${state.days ? `${state.days}d` : "All"})</div>
-                  <div class="val">${fmtUsd(u?.cost || 0)}</div>
+                  <div class="lbl">Spend (${state.days === 1 ? "Today" : state.days === 0 ? "Total" : "Month"})</div>
+                  <div class="val">${fmtUsd(projCost)}</div>
                 </div>
                 <div class="proj-stat">
                   <div class="lbl">Cache Hit</div>
@@ -634,15 +721,20 @@
             const parentName = k.issuer ? keyById.get(k.issuer)?.name || k.issuer : "";
 
             let budgetHtml = `<span class="dim">Unlimited</span>`;
+            const monthCost = k.spend?.month?.cost || 0;
             if (k.limit && (k.limit.cost || k.limit.tokens)) {
               const cap = k.limit.cost || k.limit.tokens;
-              const used = k.limit.usedCost ?? k.limit.usedTokens ?? 0;
+              const used = k.limit.cost
+                ? (k.used?.cost ?? k.limit.usedCost ?? 0)
+                : (k.used?.tokens ?? k.limit.usedTokens ?? 0);
               const pct = cap > 0 ? Math.min(100, Math.round((used / cap) * 100)) : 0;
               const cls = pct >= 95 ? "full" : pct >= 75 ? "warn" : "";
               budgetHtml = `<div class="budget-cell">
                 <div class="mono" style="font-size:11.5px">${k.limit.cost ? `$${Number(used).toFixed(2)} / $${cap}` : `${fmtNum(used)} / ${fmtNum(cap)}`} <span class="dim">/${esc(k.limit.period)}</span></div>
                 <div class="budget-track"><div class="budget-fill ${cls}" style="width:${pct}%"></div></div>
               </div>`;
+            } else if (monthCost > 0) {
+              budgetHtml = `<div class="mono" style="font-size:11.5px">${fmtUsd(monthCost)} <span class="dim">/mo</span></div>`;
             }
 
             const policyChips = [
@@ -766,7 +858,12 @@
 
   // ---- TAB: REQUESTS & TRACES ----
   function renderRequests(root) {
-    const { usage, projects } = state.data;
+    const { projects } = state.data;
+    const usage = state.usage || state.data.usage;
+    if (!usage && state.usageLoading) {
+      root.innerHTML = `<section class="panel skeleton-card"><span class="skeleton sk-title"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line"></span><span class="skeleton sk-line short"></span></section>`;
+      return;
+    }
     const recent = (usage?.recent || []).filter((r) => {
       if (state.reqFilterProject && r.projectId !== state.reqFilterProject) return false;
       if (state.reqSearch) {
@@ -1386,11 +1483,12 @@ magpie-keyhub keys create reader-eval --project eval --cost-week 30 --write-env 
   document.querySelectorAll(".nav-item").forEach((b) => {
     b.onclick = () => switchTab(b.dataset.tab);
   });
-  document.getElementById("btn-refresh").onclick = loadAll;
+  document.getElementById("btn-refresh").onclick = () => loadAll({ fresh: true });
   document.getElementById("btn-quick-create").onclick = () => openCreateKeyModal("");
   document.getElementById("days-select").onchange = (e) => {
     state.days = Number(e.target.value);
-    loadAll();
+    renderTab();
+    loadUsageAsync({ fresh: false });
   };
   document.getElementById("btn-lang").onclick = () => {
     state.lang = state.lang === "zh" ? "en" : "zh";

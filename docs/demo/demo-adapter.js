@@ -216,6 +216,7 @@
     const sp = new URLSearchParams(qs || "");
 
     if (method === "GET" && pathOnly === "/state") return buildState(Number(sp.get("days") || "7"));
+    if (method === "GET" && pathOnly === "/usage") return buildState(Number(sp.get("days") || "7")).usage;
     if (method === "PUT" && pathOnly === "/settings") {
       db.settings.gatewayUrl = body.gatewayUrl || db.settings.gatewayUrl;
       db.settings.publicUrl = body.publicUrl || db.settings.publicUrl;
