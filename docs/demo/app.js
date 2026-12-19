@@ -324,20 +324,14 @@
           </div>
         </div>
       `;
-      document.getElementById("onboard-create-root").onclick = async () => {
-        try {
-          await api("POST", "/roots", { name: "keyhub", description: "Dedicated Magpie upstream key for KeyHub", isDefault: true });
-          toast("Created `keyhub` root key in Magpie!");
-          await loadAll();
-        } catch (e) {
-          toast(e.message, "err");
-        }
-      };
+      document.getElementById("onboard-create-root").onclick = () => openRootModal(null);
       document.getElementById("onboard-bind-root").onclick = () => openRootModal(null);
       return;
     }
 
     const q = state.search.trim().toLowerCase();
+    const rootById = new Map(roots.map((r) => [r.id, r]));
+    const defaultRoot = roots.find((r) => r.isDefault) || roots[0];
     const keyMatches = (k) => {
       if (!q) return true;
       const hay = `${k.name} ${k.masked} ${k.owner} ${k.purpose} ${(k.policy?.models || []).join(" ")}`.toLowerCase();
@@ -348,25 +342,25 @@
       return `${g.name} ${g.slug} ${g.description} ${g.owner} ${g.purpose} ${(g.policy?.models || []).join(" ")}`.toLowerCase().includes(q);
     };
 
-    const groupsByParent = new Map(); // key: `${rootId}:${parentGroupId}`
+    const groupsByParent = new Map(); // key: parentGroupId ("" for top-level projects)
     for (const g of groups) {
-      const k = `${g.rootId}:${g.parentGroupId || ""}`;
+      const k = g.parentGroupId || "";
       if (!groupsByParent.has(k)) groupsByParent.set(k, []);
       groupsByParent.get(k).push(g);
     }
 
-    const keysByGroup = new Map(); // key: `${rootId}:${groupId}`
+    const keysByGroup = new Map(); // key: groupId ("" for ungrouped keys)
     for (const k of keys) {
-      const mapKey = `${k.rootId}:${k.groupId || ""}`;
+      const mapKey = k.groupId || "";
       if (!keysByGroup.has(mapKey)) keysByGroup.set(mapKey, []);
       keysByGroup.get(mapKey).push(k);
     }
 
-    const hasVisibleInSubtree = (rootId, groupId) => {
-      const subGroups = groupsByParent.get(`${rootId}:${groupId}`) || [];
-      const directKeys = keysByGroup.get(`${rootId}:${groupId}`) || [];
+    const hasVisibleInSubtree = (groupId) => {
+      const subGroups = groupsByParent.get(groupId) || [];
+      const directKeys = keysByGroup.get(groupId) || [];
       if (directKeys.some(keyMatches)) return true;
-      return subGroups.some((sg) => groupMatches(sg) || hasVisibleInSubtree(rootId, sg.id));
+      return subGroups.some((sg) => groupMatches(sg) || hasVisibleInSubtree(sg.id));
     };
 
     const renderKeyRow = (k, depth) => {
@@ -408,18 +402,20 @@
       </div>`;
     };
 
-    const renderGroupNodes = (rootId, parentGroupId, depth) => {
-      const subGroups = (groupsByParent.get(`${rootId}:${parentGroupId}`) || []).filter(
-        (g) => !q || groupMatches(g) || hasVisibleInSubtree(rootId, g.id),
+    const renderGroupNodes = (parentGroupId, depth) => {
+      const subGroups = (groupsByParent.get(parentGroupId) || []).filter(
+        (g) => !q || groupMatches(g) || hasVisibleInSubtree(g.id),
       );
-      const directKeys = (keysByGroup.get(`${rootId}:${parentGroupId}`) || []).filter(keyMatches);
+      const directKeys = (keysByGroup.get(parentGroupId) || []).filter(keyMatches);
       const out = [];
 
       subGroups.forEach((g) => {
         const isOpen = !state.collapsed.has(g.id);
         const padLeft = 14 + depth * 20;
         const pol = g.policy || {};
-        const inlineMeta = [g.slug, g.purpose, g.owner].filter((v, i, arr) => v && arr.indexOf(v) === i);
+        const upstream = rootById.get(g.rootId);
+        const viaTag = depth === 0 && roots.length > 1 && upstream ? `via ${upstream.name}` : "";
+        const inlineMeta = [g.slug, g.purpose, g.owner, viaTag].filter((v, i, arr) => v && arr.indexOf(v) === i);
         const subParts = [
           g.description,
           ...(pol.models || []).slice(0, 3),
@@ -446,7 +442,7 @@
         </div>`);
 
         if (isOpen) {
-          out.push(...renderGroupNodes(rootId, g.id, depth + 1));
+          out.push(...renderGroupNodes(g.id, depth + 1));
         }
       });
 
@@ -457,67 +453,21 @@
       return out;
     };
 
-    const singleRoot = roots.length === 1 ? roots[0] : null;
-    let listHtml = "";
-    if (singleRoot) {
-      const topNodes = renderGroupNodes(singleRoot.id, "", 0);
-      listHtml = topNodes.length
-        ? topNodes.join("")
-        : `<div class="empty">${state.lang === "zh" ? "暂无分组或虚拟 Key，点击右上角 + 分组 或 + 新建 Key 开始。" : "No groups or virtual keys yet. Click + Group or + New Key to begin."}</div>`;
-    } else {
-      const rootBlocks = roots.map((r) => {
-        const isOpen = !state.collapsed.has(r.id);
-        const rootKeyCount = keys.filter((k) => k.rootId === r.id).length;
-        const rootGroupCount = groups.filter((g) => g.rootId === r.id).length;
-        const children = isOpen ? renderGroupNodes(r.id, "", 1) : [];
-
-        const healthMeta = r.magpieMissing
-          ? `<span class="row-meta err">· Missing in Magpie</span>`
-          : r.magpieOff
-            ? `<span class="row-meta err">· Magpie Key Off</span>`
-            : !r.hasSecret
-              ? `<span class="row-meta err">· No Secret</span>`
-              : "";
-
-        return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(r.id)}">
-          <span class="chev">›</span>
-          <div class="who">
-            <div class="name-line">
-              <span class="name">${esc(r.name)}</span>
-              <span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span>
-              ${healthMeta}
-            </div>
-            <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)} · ${rootGroupCount} groups · ${rootKeyCount} virtual keys${r.description ? ` · ${esc(r.description)}` : ""}</div>
-          </div>
-          <div style="min-width:115px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
-          <div class="actions" data-stop-prop="1">
-            <button class="btn ghost" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
-            <button class="btn ghost" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
-            <button class="btn ghost" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
-          </div>
-        </div>${children.join("")}`;
-      });
-      listHtml = rootBlocks.join("");
-    }
+    const topNodes = renderGroupNodes("", 0);
+    const listHtml = topNodes.length
+      ? topNodes.join("")
+      : `<div class="empty">${state.lang === "zh" ? "暂无分组或虚拟 Key，点击右上角 + 分组 或 + 新建 Key 开始。" : "No groups or virtual keys yet. Click + Group or + New Key to begin."}</div>`;
 
     const tot = spendOf({ spend: spendSummary });
     const activeKeys = keys.filter((k) => !k.off).length;
-    const singleRootHealth = singleRoot
-      ? singleRoot.magpieMissing
-        ? ` <span class="row-meta err">· Missing</span>`
-        : singleRoot.magpieOff
-          ? ` <span class="row-meta err">· Off</span>`
-          : !singleRoot.hasSecret
-            ? ` <span class="row-meta err">· No Secret</span>`
-            : ""
+    const unhealthyRoot = roots.find((r) => r.magpieMissing || r.magpieOff || !r.hasSecret);
+    const rootWarn = unhealthyRoot
+      ? ` <span class="row-meta err">· Upstream "${esc(unhealthyRoot.name)}" ${unhealthyRoot.magpieMissing ? "missing" : unhealthyRoot.magpieOff ? "paused" : "no secret"}</span>`
       : "";
-    const rootSummaryPrefix = singleRoot
-      ? `<button class="btn ghost mono" style="padding:1px 5px;font-size:12px" data-ract="edit" data-id="${esc(singleRoot.id)}" title="Upstream Magpie Root Key">magpie/${esc(singleRoot.magpieKeyName)}</button>${singleRootHealth} · `
-      : `Roots <b>${roots.length}</b> · `;
 
     root.innerHTML = `
       <div class="summary-line">
-        <span>${rootSummaryPrefix}Groups <b>${groups.length}</b> · Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
+        <span>Groups <b>${groups.length}</b> · Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)${rootWarn}</span>
         <div class="toolbar-group">
           <input id="key-search" class="input sm" style="width:220px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
           <button class="btn ghost" id="btn-expand-all">${esc(t("expandAll"))}</button>
@@ -776,21 +726,31 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           <div class="field"><label>Name</label><input class="input" id="g-name" value="${esc(existing?.name || "")}" placeholder="Reader"></div>
           <div class="field"><label>Slug</label><input class="input" id="g-slug" value="${esc(existing?.slug || "")}" placeholder="reader"></div>
         </div>
-        <div class="form-row">
-          <div class="field">
-            <label>Root</label>
-            <select class="select" id="g-root">
-              ${roots.map((r) => `<option value="${esc(r.id)}" ${(existing?.rootId || defaults.rootId) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
-            </select>
-          </div>
-          <div class="field">
-            <label>Parent Group (optional, for nesting)</label>
-            <select class="select" id="g-parent">
-              <option value="">Top-level under Root</option>
-              ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
-            </select>
-          </div>
-        </div>
+        ${
+          roots.length > 1
+            ? `<div class="form-row">
+                <div class="field">
+                  <label>Upstream Magpie Key</label>
+                  <select class="select" id="g-root">
+                    ${roots.map((r) => `<option value="${esc(r.id)}" ${(existing?.rootId || defaults.rootId) === r.id ? "selected" : ""}>${esc(r.name)}</option>`).join("")}
+                  </select>
+                </div>
+                <div class="field">
+                  <label>Parent Group (optional, for nesting)</label>
+                  <select class="select" id="g-parent">
+                    <option value="">Top-level Project</option>
+                    ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
+                  </select>
+                </div>
+              </div>`
+            : `<div class="field">
+                <label>Parent Group (optional, for nesting)</label>
+                <select class="select" id="g-parent">
+                  <option value="">Top-level Project</option>
+                  ${groups.map((g) => `<option value="${esc(g.id)}" ${(existing?.parentGroupId || defaults.parentGroupId) === g.id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}
+                </select>
+              </div>`
+        }
         <div class="form-row">
           <div class="field"><label>Owner (person/team, optional)</label><input class="input" id="g-owner" value="${esc(existing?.owner || "")}" placeholder="team-reader"></div>
           <div class="field"><label>Purpose (prod/dev/eval/ci, optional)</label><input class="input" id="g-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
@@ -818,7 +778,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
             const payload = {
               name: document.getElementById("g-name").value.trim(),
               slug: document.getElementById("g-slug").value.trim() || undefined,
-              rootId: document.getElementById("g-root").value,
+              rootId: document.getElementById("g-root")?.value || existing?.rootId || defaults.rootId || (roots.find((r) => r.isDefault) || roots[0])?.id || "",
               parentGroupId: document.getElementById("g-parent").value,
               owner: document.getElementById("g-owner").value.trim(),
               purpose: document.getElementById("g-purpose").value.trim(),
