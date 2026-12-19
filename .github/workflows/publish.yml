@@ -17,9 +17,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
-          registry-url: "https://registry.npmjs.org"
+          # Node 24 bundles npm >= 11.5.1 required for OIDC Trusted Publishing.
+          # Do NOT set registry-url or NODE_AUTH_TOKEN here; both suppress npm's OIDC handshake.
+          node-version: 24
       - run: npm test
       - run: npm publish --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
