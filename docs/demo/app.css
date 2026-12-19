@@ -190,8 +190,8 @@ html, body {
   line-height: 1.5;
 }
 .nav-item.active .nav-badge {
-  background: var(--accent-soft);
-  color: var(--accent);
+  background: var(--pill-hover);
+  color: var(--fg);
 }
 
 .conn-pill {
@@ -273,6 +273,58 @@ html, body {
   color: var(--red);
 }
 .btn.danger:hover { filter: brightness(1.08); }
+.btn.ghost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--muted);
+  font-weight: 450;
+  padding: 3px 7px;
+  font-size: 12px;
+}
+.btn.ghost:hover {
+  background: var(--pill);
+  color: var(--fg);
+}
+.btn.ghost.danger {
+  background: transparent;
+  color: var(--muted);
+}
+.btn.ghost.danger:hover {
+  background: var(--red-soft);
+  color: var(--red);
+}
+.row-meta {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.row-meta.err {
+  color: var(--red);
+}
+.row-meta.ok {
+  color: var(--green);
+}
+.summary-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--muted);
+  padding: 0 2px;
+}
+.summary-line b {
+  font-weight: 550;
+  color: var(--fg-2);
+  font-family: var(--code);
+}
+.sk-bar {
+  display: block;
+  height: 10px;
+  width: 62%;
+  border-radius: 5px;
+}
 .btn.sm { padding: 4px 10px; font-size: 12px; }
 .btn.xs { padding: 2px 8px; font-size: 11.5px; }
 
@@ -415,7 +467,16 @@ html, body {
 .row .metric-item { text-align: right; min-width: 66px; }
 .row .metric-item .m-lbl { font-family: var(--font); font-size: 10.5px; color: var(--muted); }
 .row .metric-item .m-val { font-weight: 600; color: var(--fg); }
-.row .actions { display: flex; align-items: center; gap: 5px; flex: none; }
+.row .actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  opacity: .72;
+  transition: opacity .12s;
+}
+.row:hover .actions,
+.sub-row:hover .actions { opacity: 1; }
 
 .group-body {
   background: var(--card-2);
@@ -438,26 +499,11 @@ html, body {
   display: flex;
   align-items: center;
   gap: 10px;
-  min-height: 44px;
-  padding: 7px 14px 7px 34px;
+  min-height: 46px;
+  padding: 8px 14px 8px 34px;
   border-top: 1px solid var(--line-2);
-  position: relative;
-}
-.sub-row::before {
-  content: "";
-  position: absolute;
-  left: 20px;
-  top: 0;
-  bottom: 0;
-  width: 1px;
-  background: var(--line);
-}
-.sub-row.child-row {
-  padding-left: 58px;
-  background: var(--bg);
-}
-.sub-row.child-row::before {
-  left: 44px;
+  background: var(--card-2);
+  transition: background .12s;
 }
 .sub-row:hover { background: var(--card); }
 .sub-row .who { min-width: 0; flex: 1 1 auto; }

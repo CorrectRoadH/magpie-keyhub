@@ -4,45 +4,58 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KeyHub</title>
-  <meta id="go" http-equiv="refresh" content="8;url=http://127.0.0.1:3517/">
   <style>
-    :root { color-scheme: light dark; }
-    html, body { margin: 0; height: 100%; }
-    body {
-      display: grid;
-      place-items: center;
-      font: 13px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      background: Canvas;
-      color: CanvasText;
+    :root {
+      --bg: var(--magpie-bg, #f4f4f6);
+      --card: #ffffff;
+      --line: #e3e3e8;
+      --line-2: #ececf0;
+      --skel: #ececf0;
+      --skel-hi: #f6f6f9;
+      --fg: var(--magpie-fg, #1c1c21);
+      --muted: var(--magpie-muted, #85858d);
+      color-scheme: light dark;
     }
-    .box { text-align: center; color: GrayText; max-width: 320px; padding: 16px; }
-    .box b { display: block; color: CanvasText; font-size: 14px; margin-bottom: 10px; }
-    .bar {
-      width: 220px;
-      height: 3px;
-      border-radius: 2px;
-      background: color-mix(in srgb, CanvasText 14%, transparent);
-      overflow: hidden;
-      margin: 0 auto 10px;
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: var(--magpie-bg, #1a1a1e);
+        --card: #232327;
+        --line: #333339;
+        --line-2: #2c2c32;
+        --skel: #2d2d33;
+        --skel-hi: #36363d;
+        --fg: var(--magpie-fg, #ededf1);
+        --muted: var(--magpie-muted, #9c9ca6);
+      }
     }
-    .bar i {
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--fg); font: 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 56px 24px 24px; }
+    .list { background: var(--card); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+    .sk-row { padding: 17px 16px; }
+    .sk-row + .sk-row { border-top: 1px solid var(--line-2); }
+    .skeleton {
       display: block;
-      height: 100%;
-      width: 15%;
-      border-radius: 2px;
-      background: #38bdf8;
-      transition: width .35s ease;
+      height: 10px;
+      width: 62%;
+      border-radius: 5px;
+      background: linear-gradient(90deg, var(--skel) 25%, var(--skel-hi) 45%, var(--skel) 65%);
+      background-size: 240% 100%;
+      animation: sk 1.4s ease-in-out infinite;
     }
-    .bar.bad i { background: #ef4444; }
-    .box span { display: block; font-size: 12px; min-height: 2.4em; }
-    .box span.bad { color: #ef4444; }
+    @keyframes sk { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+    #err { margin-top: 14px; font-size: 12.5px; color: var(--muted); }
   </style>
 </head>
 <body>
-  <div class="box">
-    <b>KeyHub</b>
-    <div class="bar"><i id="bar"></i></div>
-    <span id="msg">Connecting to KeyHub service…</span>
+  <div class="wrap">
+    <div class="list" aria-busy="true">
+      <div class="sk-row"><span class="skeleton"></span></div>
+      <div class="sk-row"><span class="skeleton"></span></div>
+      <div class="sk-row"><span class="skeleton"></span></div>
+      <div class="sk-row"><span class="skeleton"></span></div>
+    </div>
+    <p id="err" hidden></p>
   </div>
   <script src="_magpie/bridge.js"></script>
   <script src="boot.js"></script>

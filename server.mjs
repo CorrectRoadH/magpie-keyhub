@@ -94,14 +94,25 @@ function sendError(res, err, req) {
   sendJson(res, status, { error: err?.message || "Internal server error", status }, req || res._keyhubReq);
 }
 
-function securityHeaders(isHtml = false) {
+function securityHeaders(isHtml = false, uiOrigin = "") {
   const headers = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
   };
   if (isHtml) {
+    let extra = "";
+    if (uiOrigin) {
+      try {
+        const u = new URL(uiOrigin);
+        if ((u.protocol === "http:" || u.protocol === "https:") && !u.hostname.includes("*") && u.origin === uiOrigin) {
+          extra = ` ${u.origin}`;
+        }
+      } catch {
+        // ignore invalid uiOrigin
+      }
+    }
     headers["Content-Security-Policy"] =
-      "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors * wails:";
+      `default-src 'self'${extra}; script-src 'self'${extra} 'unsafe-inline'; style-src 'self'${extra} 'unsafe-inline'; img-src 'self'${extra} data:; connect-src 'self'${extra}; frame-ancestors * wails:`;
   }
   return headers;
 }
@@ -470,7 +481,7 @@ export async function startServer(opts = {}) {
         const bootScript = `<script>window.__KEYHUB_TOKEN__=${JSON.stringify(pageToken)};window.__KEYHUB_MODE__=${JSON.stringify(mockMode ? "mock" : "live")};</script>`;
         html = html.replace("</head>", `  ${bootScript}\n</head>`);
         res.writeHead(200, {
-          ...securityHeaders(true),
+          ...securityHeaders(true, url.searchParams.get("uiOrigin") || ""),
           "Content-Type": contentType,
           "Cache-Control": "no-store",
           "Content-Length": Buffer.byteLength(html),

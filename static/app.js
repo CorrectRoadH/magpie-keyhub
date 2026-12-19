@@ -187,8 +187,8 @@
         <span class="skeleton" style="width:90px;height:14px"></span>
         <span class="skeleton" style="width:90px;height:14px"></span>
       </div>
-      <div class="list">
-        ${Array.from({ length: 4 }, () => `<div class="row"><span class="skeleton" style="width:100%;height:18px"></span></div>`).join("")}
+      <div class="list" aria-busy="true">
+        ${Array.from({ length: 4 }, () => `<div class="row"><span class="skeleton sk-bar"></span></div>`).join("")}
       </div>
     `;
   }
@@ -369,21 +369,19 @@
       return subGroups.some((sg) => groupMatches(sg) || hasVisibleInSubtree(rootId, sg.id));
     };
 
-    const renderKeyRow = (k, depth, isLast) => {
-      const padLeft = 14 + depth * 22;
+    const renderKeyRow = (k, depth) => {
+      const padLeft = 20 + depth * 20;
       const expired = k.expiresAt && Date.now() >= Date.parse(k.expiresAt);
-      const statusChip = k.off
-        ? `<span class="chip red">Off</span>`
+      const inlineTags = [
+        k.purpose || "",
+        k.owner || "",
+        k.expiresAt && !expired ? `TTL ${fmtRemaining(k.expiresAt)}` : "",
+      ].filter(Boolean);
+      const statusHtml = k.off
+        ? `<span class="row-meta err">· Off</span>`
         : expired
-          ? `<span class="chip red">Expired</span>`
-          : `<span class="chip green">On</span>`;
-      const ttlChip = k.expiresAt && !expired ? `<span class="chip blue">TTL ${esc(fmtRemaining(k.expiresAt))}</span>` : "";
-      const metaChips = [
-        k.purpose ? `<span class="chip purple">${esc(k.purpose)}</span>` : "",
-        k.owner ? `<span class="chip">${esc(k.owner)}</span>` : "",
-        ttlChip,
-        statusChip,
-      ].join(" ");
+          ? `<span class="row-meta err">· Expired</span>`
+          : "";
       const scope = [
         k.masked,
         ...(k.policy?.models || []).slice(0, 3),
@@ -391,21 +389,21 @@
       ].filter(Boolean).join(" · ");
 
       return `<div class="sub-row" style="padding-left:${padLeft}px">
-        <span class="tree-branch">${isLast ? "└─" : "├─"}</span>
         <div class="who">
           <div class="name-line">
             <span class="name">${esc(k.name)}</span>
-            ${metaChips}
+            ${inlineTags.length ? `<span class="row-meta">${esc(inlineTags.join(" · "))}</span>` : ""}
+            ${statusHtml}
           </div>
           <div class="sub">${esc(scope)}</div>
         </div>
-        <div style="min-width:120px;text-align:right">${renderBudgetCell(k.policy?.budget, k.spend)}</div>
+        <div style="min-width:110px;text-align:right">${renderBudgetCell(k.policy?.budget, k.spend)}</div>
         <div class="actions">
-          <button class="btn xs" data-kact="connect" data-id="${esc(k.id)}">${esc(t("connectSnippet"))}</button>
-          <button class="btn xs" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>
-          <button class="btn xs" data-kact="toggle" data-id="${esc(k.id)}">${esc(k.off ? t("enable") : t("disable"))}</button>
-          <button class="btn xs" data-kact="rotate" data-id="${esc(k.id)}">${esc(t("rotate"))}</button>
-          <button class="btn danger xs" data-kact="delete" data-id="${esc(k.id)}">${esc(t("delete"))}</button>
+          <button class="btn ghost" data-kact="connect" data-id="${esc(k.id)}">${esc(t("connectSnippet"))}</button>
+          <button class="btn ghost" data-kact="edit" data-id="${esc(k.id)}">${esc(t("edit"))}</button>
+          <button class="btn ghost" data-kact="toggle" data-id="${esc(k.id)}">${esc(k.off ? t("enable") : t("disable"))}</button>
+          <button class="btn ghost" data-kact="rotate" data-id="${esc(k.id)}">${esc(t("rotate"))}</button>
+          <button class="btn ghost danger" data-kact="delete" data-id="${esc(k.id)}">${esc(t("delete"))}</button>
         </div>
       </div>`;
     };
@@ -419,32 +417,31 @@
 
       subGroups.forEach((g) => {
         const isOpen = !state.collapsed.has(g.id);
-        const padLeft = 14 + depth * 22;
+        const padLeft = 14 + depth * 20;
         const pol = g.policy || {};
+        const inlineMeta = [g.slug, g.purpose, g.owner].filter((v, i, arr) => v && arr.indexOf(v) === i);
         const subParts = [
           g.description,
           ...(pol.models || []).slice(0, 3),
         ].filter(Boolean).join(" · ");
 
-        out.push(`<div class="row clickable ${isOpen ? "open" : ""}" style="padding-left:${padLeft}px;background:var(--card-2)" data-toggle-node="${esc(g.id)}">
-          <span class="chev">▸</span>
-          <span class="proj-dot" style="background:${esc(g.color)}"></span>
+        out.push(`<div class="row clickable ${isOpen ? "open" : ""}" style="padding-left:${padLeft}px" data-toggle-node="${esc(g.id)}">
+          <span class="chev">›</span>
           <div class="who">
             <div class="name-line">
               <span class="name">${esc(g.name)}</span>
-              ${g.purpose ? `<span class="chip purple">${esc(g.purpose)}</span>` : ""}
-              ${g.owner ? `<span class="chip">${esc(g.owner)}</span>` : ""}
-              ${g.off ? `<span class="chip red">Paused</span>` : ""}
+              ${inlineMeta.length ? `<span class="row-meta mono">${esc(inlineMeta.join(" · "))}</span>` : ""}
+              ${g.off ? `<span class="row-meta err">· Paused</span>` : ""}
             </div>
             ${subParts ? `<div class="sub">${esc(subParts)}</div>` : ""}
           </div>
-          <div style="min-width:120px;text-align:right">${renderBudgetCell(pol.budget, g.spend)}</div>
+          <div style="min-width:110px;text-align:right">${renderBudgetCell(pol.budget, g.spend)}</div>
           <div class="actions" data-stop-prop="1">
-            <button class="btn primary xs" data-gact="add-key" data-id="${esc(g.id)}">${esc(t("addKey"))}</button>
-            <button class="btn xs" data-gact="add-sub" data-id="${esc(g.id)}">${esc(t("addSubGroup"))}</button>
-            <button class="btn xs" data-gact="toggle" data-id="${esc(g.id)}">${esc(g.off ? t("resume") : t("pause"))}</button>
-            <button class="btn xs" data-gact="edit" data-id="${esc(g.id)}">${esc(t("edit"))}</button>
-            <button class="btn danger xs" data-gact="delete" data-id="${esc(g.id)}">${esc(t("delete"))}</button>
+            <button class="btn ghost" data-gact="add-key" data-id="${esc(g.id)}">${esc(t("addKey"))}</button>
+            <button class="btn ghost" data-gact="add-sub" data-id="${esc(g.id)}">${esc(t("addSubGroup"))}</button>
+            <button class="btn ghost" data-gact="toggle" data-id="${esc(g.id)}">${esc(g.off ? t("resume") : t("pause"))}</button>
+            <button class="btn ghost" data-gact="edit" data-id="${esc(g.id)}">${esc(t("edit"))}</button>
+            <button class="btn ghost danger" data-gact="delete" data-id="${esc(g.id)}">${esc(t("delete"))}</button>
           </div>
         </div>`);
 
@@ -453,8 +450,8 @@
         }
       });
 
-      directKeys.forEach((k, idx) => {
-        out.push(renderKeyRow(k, depth, idx === directKeys.length - 1));
+      directKeys.forEach((k) => {
+        out.push(renderKeyRow(k, depth));
       });
 
       return out;
@@ -466,29 +463,29 @@
       const rootGroupCount = groups.filter((g) => g.rootId === r.id).length;
       const children = isOpen ? renderGroupNodes(r.id, "", 1) : [];
 
-      const healthChip = r.magpieMissing
-        ? `<span class="chip red">Missing in Magpie</span>`
+      const healthMeta = r.magpieMissing
+        ? `<span class="row-meta err">· Missing in Magpie</span>`
         : r.magpieOff
-          ? `<span class="chip red">Magpie Key Off</span>`
-          : r.hasSecret
-            ? `<span class="chip green">Active Root</span>`
-            : `<span class="chip amber">No Secret</span>`;
+          ? `<span class="row-meta err">· Magpie Key Off</span>`
+          : !r.hasSecret
+            ? `<span class="row-meta err">· No Secret</span>`
+            : "";
 
       return `<div class="row clickable ${isOpen ? "open" : ""}" data-toggle-node="${esc(r.id)}">
-        <span class="chev">▸</span>
+        <span class="chev">›</span>
         <div class="who">
           <div class="name-line">
             <span class="name">${esc(r.name)}</span>
-            <span class="chip blue">Magpie: ${esc(r.magpieKeyName)}</span>
-            ${healthChip}
+            <span class="row-meta mono">magpie/${esc(r.magpieKeyName)}</span>
+            ${healthMeta}
           </div>
           <div class="sub">${esc(r.magpieKeyMasked || r.magpieKeyId)} · ${rootGroupCount} groups · ${rootKeyCount} virtual keys${r.description ? ` · ${esc(r.description)}` : ""}</div>
         </div>
-        <div style="min-width:125px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
+        <div style="min-width:115px;text-align:right">${renderBudgetCell(r.budget, r.spend)}</div>
         <div class="actions" data-stop-prop="1">
-          <button class="btn xs" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
-          <button class="btn primary xs" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
-          <button class="btn xs" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
+          <button class="btn ghost" data-ract="add-group" data-id="${esc(r.id)}">${esc(t("newGroup"))}</button>
+          <button class="btn ghost" data-ract="add-key" data-id="${esc(r.id)}">${esc(t("addKey"))}</button>
+          <button class="btn ghost" data-ract="edit" data-id="${esc(r.id)}">${esc(t("edit"))}</button>
         </div>
       </div>${children.join("")}`;
     });
@@ -497,20 +494,12 @@
     const activeKeys = keys.filter((k) => !k.off).length;
 
     root.innerHTML = `
-      <div class="summary-strip">
-        <span class="s-item">Roots <b>${roots.length}</b></span>
-        <span class="s-item">Groups <b>${groups.length}</b></span>
-        <span class="s-item">Virtual Keys <b>${activeKeys}/${keys.length}</b></span>
-        <span class="s-item">${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
-      </div>
-
-      <div class="toolbar">
+      <div class="summary-line">
+        <span>Roots <b>${roots.length}</b> · Groups <b>${groups.length}</b> · Virtual Keys <b>${activeKeys}/${keys.length}</b> · ${esc(state.window)} <b>${tot.cost > 0 ? fmtUsd(tot.cost) : `${fmtNum(tot.tokens)} tok`}</b> (${fmtNum(tot.calls)} calls)</span>
         <div class="toolbar-group">
-          <input id="key-search" class="input sm" style="width:260px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
-        </div>
-        <div class="toolbar-group">
-          <button class="btn xs" id="btn-expand-all">${esc(t("expandAll"))}</button>
-          <button class="btn xs" id="btn-collapse-all">${esc(t("collapseAll"))}</button>
+          <input id="key-search" class="input sm" style="width:220px" placeholder="${esc(t("searchKeys"))}" value="${esc(state.search)}">
+          <button class="btn ghost" id="btn-expand-all">${esc(t("expandAll"))}</button>
+          <button class="btn ghost" id="btn-collapse-all">${esc(t("collapseAll"))}</button>
         </div>
       </div>
 
@@ -764,10 +753,7 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
           <div class="field"><label>Owner (person/team, optional)</label><input class="input" id="g-owner" value="${esc(existing?.owner || "")}" placeholder="team-reader"></div>
           <div class="field"><label>Purpose (prod/dev/eval/ci, optional)</label><input class="input" id="g-purpose" value="${esc(existing?.purpose || "")}" placeholder="prod"></div>
         </div>
-        <div class="form-row">
-          <div class="field"><label>Description</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
-          <div class="field"><label>Color</label><input class="input" id="g-color" type="color" value="${esc(existing?.color || "#3b82f6")}" style="height:34px;padding:3px"></div>
-        </div>
+        <div class="field"><label>Description</label><input class="input" id="g-desc" value="${esc(existing?.description || "")}"></div>
         <div class="field"><label>Allowed Models (comma-separated, blank = inherit all)</label><input class="input mono" id="g-models" value="${esc((pol.models || []).join(", "))}" placeholder="codex/gpt-6.3-astra, group/deepseek-v4-1-flash"></div>
         <div class="field"><label>Model Aliases (alias=provider/model per line)</label><textarea class="textarea" id="g-aliases">${esc(aliasText)}</textarea></div>
         <div class="form-row">
@@ -795,7 +781,6 @@ npx magpie-keyhub keys create reader-k3s --group reader --purpose prod --write-e
               owner: document.getElementById("g-owner").value.trim(),
               purpose: document.getElementById("g-purpose").value.trim(),
               description: document.getElementById("g-desc").value.trim(),
-              color: document.getElementById("g-color").value,
               policy: {
                 models: splitCsv(document.getElementById("g-models").value),
                 aliases: parseAliases(document.getElementById("g-aliases").value),
