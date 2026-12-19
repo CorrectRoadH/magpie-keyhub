@@ -226,3 +226,16 @@ test("a rejected creation template pauses only the unissued key and never writes
   assert.ok(!fake.keys.find((k) => k.id === "k_existing").off);
   assert.equal(fs.existsSync(env), false);
 });
+
+test("cold usage reports get extra time without extending key administration requests", async (t) => {
+  const dir = fixture(t);
+  const fake = await fakeMagpie(t);
+  const requests = t.mock.method(http, "request");
+  const data = JSON.parse(await cli(dir, fake.url)("snapshot", "--period", "30d"));
+  assert.equal(data.hasUsage, true);
+  const timeouts = requests.mock.calls.map(({ arguments: [url, options] }) => [url.pathname, options.timeout]);
+  assert.deepEqual(timeouts, [
+    ["/v1/magpie/admin/gateway-keys", 20_000],
+    ["/v1/magpie/usage", 90_000],
+  ]);
+});

@@ -1,6 +1,6 @@
 {
   "name": "magpie-keyhub",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "A static Magpie page and CLI for grouping native Gateway Keys, preparing commands and reviewing usage.",
   "type": "module",
   "bin": {
