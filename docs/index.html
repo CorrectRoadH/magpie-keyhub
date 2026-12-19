@@ -67,10 +67,10 @@
     </header>
 
     <section class="hero">
-      <div class="pill">v0.2 · Single Magpie Root Key → Hierarchical Virtual Key Tree (kh_...)</div>
+      <div class="pill">Zero-Dependency Magpie Plugin · Virtual Key Tree (kh_...)</div>
       <h1>Clean Tree-Structured Key Management for Magpie</h1>
       <p class="lead">
-        Keep Magpie spotless with a single upstream Gateway Key (<code>keyhub</code>). Organize teams, projects, sub-groups, and permanent or TTL virtual keys (<code>kh_...</code>) in a Magpie-native expandable tree with hierarchical budgets, immutable billing, and a zero-copy loopback streaming proxy.
+        Organize projects, sub-groups, and permanent or TTL virtual keys (<code>kh_...</code>) in a Magpie-native expandable tree while keeping Magpie clean. Reuses Magpie's local <code>models.json</code> pricing, <code>group/*</code> routing groups, theme, and language with zero extra auth locally.
       </p>
       <div class="cta">
         <a class="btn primary" href="demo/">Open Fullscreen Interactive Demo →</a>
@@ -80,7 +80,7 @@
 
     <div class="demo-frame">
       <div class="demo-bar">
-        <span>Interactive Preview (runs 100% in browser memory — expand roots/groups, create virtual keys &amp; rotate secrets)</span>
+        <span>Interactive Preview (runs 100% in browser memory — expand groups, pick upstream keys, filter models &amp; rotate secrets)</span>
         <a href="demo/" target="_blank" rel="noopener">Open fullscreen ↗</a>
       </div>
       <iframe src="demo/" title="Magpie KeyHub Live Demo"></iframe>
@@ -88,27 +88,27 @@
 
     <div class="grid">
       <div class="card">
-        <h3>1 Clean Root Key in Magpie</h3>
-        <p>Create one dedicated <code>keyhub</code> key in Magpie (or bind any existing key as Root). No more 20+ flat keys cluttering Magpie's built-in UI.</p>
+        <h3>Zero-Auth Local Mode</h3>
+        <p>Reads Magpie's local <code>caller-keys.json</code> and public loopback <code>/v1/models</code> directly — pick any upstream Magpie key when creating a Key or Group without setting up an Admin Key.</p>
       </div>
       <div class="card">
         <h3>Arbitrary-Depth Key Tree</h3>
-        <p>Nest <code>Root → Group → Sub-group → Key (kh_...)</code> with model allowlist intersection, alias overrides, owner/purpose tags, permanent or TTL expiry, and group-wide pause.</p>
+        <p>Nest <code>Project → Sub-group → Key (kh_...)</code> with Folder/Key icons, vertical tree guides, searchable Magpie model &amp; <code>group/*</code> pickers, aliases, TTL expiry, and group-wide pause.</p>
       </div>
       <div class="card">
-        <h3>Zero-Copy Loopback Proxy</h3>
-        <p>Validates <code>kh_...</code> on <code>/v1/*</code> &amp; <code>/v1beta/*</code> (OpenAI, Anthropic, Gemini), swaps to the Root key, and streams directly to loopback Magpie while preserving KV Cache.</p>
+        <h3>Magpie Catalog Pricing ($)</h3>
+        <p>Directly reuses Magpie's synced <code>models.json</code> catalog (including long-context tiered pricing) and stamps immutable spend to <code>ledger.jsonl</code> — moving keys never rewrites history.</p>
       </div>
       <div class="card">
-        <h3>Immutable Billing Ledger</h3>
-        <p>Every request stamps group ancestry in <code>ledger.jsonl</code> at call time — moving a key to another group never rewrites historical spend.</p>
+        <h3>Zero-Copy Streaming Proxy</h3>
+        <p>Handles <code>/v1/*</code>, <code>/v1beta/*</code>, and <code>/kh/v1/*</code> (OpenAI, Anthropic, Gemini), enforces hierarchical budgets, preserves sticky-session KV Cache, and keeps <code>/api/*</code> strictly loopback-only.</p>
       </div>
     </div>
 
     <section class="section" id="install">
       <h2>Install as a Magpie Page Plugin</h2>
       <pre>magpie plugin add magpie-keyhub</pre>
-      <p style="color:var(--muted)">Works in Magpie Desktop and <code>magpie web</code>. Automatically reuses Magpie's Admin Key and Root Key from <code>caller-keys.json</code> server-side with zero extra credentials.</p>
+      <p style="color:var(--muted)">Runs inside Magpie (Desktop, <code>magpie web</code>, or your existing Docker/K3s Magpie container — no second container needed). Follows Magpie's theme &amp; language with zero extra credentials.</p>
     </section>
 
     <section class="section" id="cli">
