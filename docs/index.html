@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Magpie KeyHub — Hierarchical Virtual Key Tree for Magpie</title>
-  <meta name="description" content="Zero-dependency Magpie Page Plugin + CLI: keep Magpie clean with a single upstream Root Key and manage an arbitrary-depth Virtual Key Tree (kh_...) with hierarchical budgets and zero-copy streaming proxy.">
+  <title>KeyHub for Magpie · Gateway Key groups and templates</title>
+  <meta name="description" content="A static Magpie plugin and CLI for organizing native Gateway Keys by project. Review usage snapshots and prepare commands without opening another port.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23232327'/%3E%3Ccircle cx='48' cy='58' r='18' fill='none' stroke='%23a5b4fc' stroke-width='10'/%3E%3Cpath d='M63 58h33v10h-8v10h-10v-10h-15z' fill='%23a5b4fc'/%3E%3Ccircle cx='48' cy='58' r='5' fill='%236fd99b'/%3E%3C/svg%3E">
   <style>
     :root {
@@ -48,6 +48,11 @@
     iframe { width: 100%; height: 640px; border: 0; display: block; }
     footer { margin-top: 60px; padding-top: 18px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12.5px; display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
     footer a { color: var(--accent); text-decoration: none; }
+    @media (max-width: 650px) {
+      header, .demo-bar { flex-wrap: wrap; gap: 10px; }
+      .links { flex-wrap: wrap; gap: 12px; }
+      .hero { padding-top: 28px; }
+    }
   </style>
 </head>
 <body>
@@ -58,7 +63,7 @@
         <span>magpie-keyhub</span>
       </a>
       <nav class="links">
-        <a href="demo/">Live Demo</a>
+        <a href="demo/index.html">Live Demo</a>
         <a href="#install">Install</a>
         <a href="#cli">CLI</a>
         <a href="https://github.com/CorrectRoadH/magpie-keyhub">GitHub</a>
@@ -67,48 +72,48 @@
     </header>
 
     <section class="hero">
-      <div class="pill">v0.3 · Zero-Proxy Tree Management for Native Magpie Keys</div>
-      <h1>Tree-Structured Key Management for Magpie</h1>
+      <div class="pill">Magpie page plugin + CLI</div>
+      <h1>Group Magpie keys by project</h1>
       <p class="lead">
-        Organize Magpie's native Gateway Keys into nested projects and sub-groups, create new keys from group templates, and view Magpie-native <code>$</code> spend rolled up by group — with zero proxy, zero extra ports, and zero invasion.
+        Browse a snapshot of your Gateway Keys, see what each project spent and prepare a command for the next key. The CLI applies your templates directly in Magpie.
       </p>
       <div class="cta">
-        <a class="btn primary" href="demo/">Open Fullscreen Interactive Demo →</a>
+        <a class="btn primary" href="demo/index.html">Try the demo →</a>
         <a class="btn" href="https://github.com/CorrectRoadH/magpie-keyhub">View on GitHub</a>
       </div>
     </section>
 
     <div class="demo-frame">
       <div class="demo-bar">
-        <span>Interactive Preview (runs 100% in browser memory — expand groups, create native keys, filter models &amp; rotate secrets)</span>
-        <a href="demo/" target="_blank" rel="noopener">Open fullscreen ↗</a>
+        <span>Sample data · Select a group to prepare a command</span>
+        <a href="demo/index.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
       </div>
-      <iframe src="demo/" title="Magpie KeyHub Live Demo"></iframe>
+      <iframe src="demo/index.html" title="Magpie KeyHub Live Demo"></iframe>
     </div>
 
     <div class="grid">
       <div class="card">
-        <h3>Zero Proxy, Zero Invasion</h3>
-        <p>Every key is a real Magpie Gateway Key calling Magpie's native <code>/v1</code> directly. No extra port to expose, and uninstalling KeyHub breaks zero services.</p>
+        <h3>No extra server</h3>
+        <p>Magpie serves a static page. Clients keep using Magpie’s <code>/v1</code> and their current keys, even after you remove the plugin.</p>
       </div>
       <div class="card">
-        <h3>Project &amp; Sub-group Tree</h3>
-        <p>Nest <code>Project → Sub-group → Key</code> with Folder/Key icons, vertical tree guides, searchable Magpie model &amp; <code>group/*</code> pickers, and one-click group pause/resume.</p>
+        <h3>Nested groups</h3>
+        <p>Organize projects and environments in one tree. Search by group or key and select a row to prepare a command.</p>
       </div>
       <div class="card">
-        <h3>100% Native Magpie $ Spend</h3>
-        <p>Reads exact <code>$</code>, tokens, and call counts straight from Magpie's <code>/v1/magpie/usage</code> (<code>today</code> / <code>7d</code> / <code>30d</code> / <code>all</code>) and rolls them up per group.</p>
+        <h3>Usage snapshots</h3>
+        <p>Run <code>npx magpie-keyhub sync</code> on the Magpie host to publish a dated snapshot of calls and spending by group.</p>
       </div>
       <div class="card">
-        <h3>Group Templates &amp; CLI</h3>
-        <p>Define default models, aliases, and USD budgets per group — new keys inherit them natively in Magpie, via the UI or the built-in <code>magpie-keyhub</code> CLI.</p>
+        <h3>Group templates</h3>
+        <p>Review the command in the page, then run it in your terminal. The CLI applies inherited models, aliases and limits to the new key.</p>
       </div>
     </div>
 
     <section class="section" id="install">
       <h2>Install as a Magpie Page Plugin</h2>
       <pre>magpie plugin add magpie-keyhub</pre>
-      <p style="color:var(--muted)">Nothing else to install or expose. Works in Magpie Desktop and <code>magpie web</code>, following Magpie's theme and language automatically.</p>
+      <p style="color:var(--muted)">The page follows Magpie’s theme and language. To display your tree, run the sync command below on the same host and reload the snapshot. Anyone with access to the plugin page can see the names and usage you publish.</p>
     </section>
 
     <section class="section" id="cli">

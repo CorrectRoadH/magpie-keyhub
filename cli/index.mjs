@@ -1,25 +1,17 @@
 #!/usr/bin/env node
-// magpie-keyhub v0.3 CLI — Zero-proxy hierarchical tree & creation wrapper for native Magpie Gateway Keys.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  DEFAULT_PORT,
-  SettingsStore,
-  discoverMagpieAdminKey,
-  maskSecret,
-  resolveGatewayCandidates,
-  resolveMagpieConfigDir,
-} from "../lib/config.mjs";
+import { connection, maskSecret, ordinaryKey, resolveMagpieConfigDir } from "../lib/config.mjs";
+import { publishSnapshot, snapshot } from "../lib/snapshot.mjs";
 import { MagpieClient } from "../lib/magpie-client.mjs";
 import { TreeStore, collectSubtreeGroupIds, resolveGroupDefaults } from "../lib/tree.mjs";
 
-const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-
 function parseArgs(argv) {
   const positionals = [];
-  const flags = {};
+  const flags = Object.create(null);
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--") {
@@ -33,17 +25,17 @@ function parseArgs(argv) {
       } else {
         const key = a.slice(2);
         const next = argv[i + 1];
-        if (next && !next.startsWith("-")) {
+        if (key === "json" || key === "help") {
+          flags[key] = true;
+        } else if (next && !next.startsWith("--") && next !== "-h") {
           flags[key] = next;
           i++;
         } else {
-          flags[key] = true;
+          throw new Error(`Missing value for --${key}`);
         }
       }
     } else if (a === "-h") {
       flags.help = true;
-    } else if (a === "-p" && argv[i + 1]) {
-      flags.port = argv[++i];
     } else {
       positionals.push(a);
     }
@@ -52,7 +44,8 @@ function parseArgs(argv) {
 }
 
 export function writeEnvFile(envPath, vars) {
-  const abs = path.resolve(envPath);
+  // The page quotes shell arguments, so a home shortcut can reach us literally.
+  const abs = envPath.startsWith("~/") ? path.join(os.homedir(), envPath.slice(2)) : path.resolve(envPath);
   const existing = fs.existsSync(abs) ? fs.readFileSync(abs, "utf8") : "";
   const lines = existing ? existing.split(/\r?\n/) : [];
   const remaining = new Map(Object.entries(vars));
@@ -82,37 +75,58 @@ function parseAliasesFlag(val) {
   const out = {};
   for (const item of splitList(val)) {
     const idx = item.indexOf("=");
-    if (idx > 0) out[item.slice(0, idx).trim()] = item.slice(idx + 1).trim();
+    if (idx < 1 || !item.slice(idx + 1).trim()) throw new Error("Use --aliases name=model");
+    out[item.slice(0, idx).trim()] = item.slice(idx + 1).trim();
   }
   return out;
 }
 
 function buildContext(flags) {
-  const configDir = resolveMagpieConfigDir(flags["config-dir"], ROOT);
-  const candidates = resolveGatewayCandidates(flags.gateway);
-  const settingsStore = new SettingsStore(configDir, {
-    gatewayUrl: candidates[0] || "http://127.0.0.1:3425",
-    adminKey: flags["admin-key"] || process.env.MAGPIE_ADMIN_KEY || "",
-    publicUrl: flags["public-url"] || process.env.MAGPIE_PUBLIC_URL || "",
-  });
-  const settings = settingsStore.read();
-  const gatewayUrl = flags.gateway || settings.gatewayUrl || candidates[0] || "http://127.0.0.1:3425";
-  const publicUrl = flags["public-url"] || settings.publicUrl || process.env.MAGPIE_PUBLIC_URL || gatewayUrl;
-  const discovered = discoverMagpieAdminKey(configDir);
-  const adminKey = flags["admin-key"] || process.env.MAGPIE_ADMIN_KEY || settings.adminKey || discovered?.secret || "";
-  const client = new MagpieClient({ baseUrl: gatewayUrl, adminKey });
-  const treeStore = new TreeStore(configDir);
-  return { configDir, gatewayUrl, publicUrl, adminKey, client, treeStore };
+  const configDir = resolveMagpieConfigDir(flags["config-dir"]);
+  const settings = connection(configDir, flags);
+  const client = new MagpieClient({ baseUrl: settings.gatewayUrl, adminKey: settings.adminKey });
+  return { configDir, ...settings, client, treeStore: new TreeStore(configDir) };
+}
+
+// Only explicit overrides replace inherited fields or an existing template.
+function templateFlags(flags) {
+  const out = {};
+  if (flags.models !== undefined) out.models = splitList(flags.models);
+  if (flags.aliases !== undefined) out.aliases = parseAliasesFlag(flags.aliases);
+  if (flags.accounts !== undefined) out.accounts = splitList(flags.accounts);
+  for (const name of ["concurrency", "sessions"]) {
+    if (flags[name] === undefined) continue;
+    const value = Number(flags[name]);
+    if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Invalid --${name}`);
+    out[name === "sessions" ? "maxSessions" : "maxConcurrency"] = value;
+  }
+  if (flags.budget !== undefined || flags.tokens !== undefined) {
+    const cost = Number(flags.budget ?? 0);
+    const tokens = Number(flags.tokens ?? 0);
+    const period = flags.period || "month";
+    if (!Number.isFinite(cost) || cost < 0 || !Number.isSafeInteger(tokens) || tokens < 0 ||
+        !(cost || tokens) || !["day", "week", "month"].includes(period)) {
+      throw new Error("Use a positive budget or token limit and a day, week or month period.");
+    }
+    out.budget = { cost, tokens, period };
+  }
+  return out;
 }
 
 function helpText() {
-  return `magpie-keyhub v0.3 — Zero-proxy hierarchical tree & creation wrapper for native Magpie Gateway Keys
+  return `magpie-keyhub — Native Magpie Gateway Keys and project groups
 
 USAGE
   magpie-keyhub status [--json]
   magpie-keyhub groups list|create|edit|delete|off|on [...]
   magpie-keyhub keys   list|create|move|rotate|off|on|delete [...]
-  magpie-keyhub serve  [--port 3517] [--mock]
+  magpie-keyhub snapshot [--period today|7d|30d|all]    print display data as JSON
+  magpie-keyhub sync     [--period today|7d|30d|all]    publish it to the Magpie page
+
+TEMPLATES
+  --models a,b  --aliases name=model  --accounts a,b
+  --budget USD  --tokens N  --period day|week|month  --concurrency N  --sessions N
+  Use --write-env PATH on key creation or rotation to save the secret instead of printing it.
 
 EXAMPLES
   # Create a project group with default models & weekly USD limit template
@@ -141,23 +155,20 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
 
   const [cmd, sub, ...rest] = positionals;
 
-  if (cmd === "serve") {
-    const { startServer } = await import("../server.mjs");
-    const port = flags.port !== undefined ? Number(flags.port) : DEFAULT_PORT;
-    const svc = await startServer({
-      port,
-      mock: Boolean(flags.mock),
-      gateway: typeof flags.gateway === "string" ? flags.gateway : undefined,
-      adminKey: typeof flags["admin-key"] === "string" ? flags["admin-key"] : undefined,
-      publicUrl: typeof flags["public-url"] === "string" ? flags["public-url"] : undefined,
-      configDir: typeof flags["config-dir"] === "string" ? flags["config-dir"] : undefined,
-      returnServer: true,
-    });
-    print(`[magpie-keyhub] UI running at ${svc.url}${flags.mock ? " (mock)" : ""}`);
+  if (!["groups", "keys", "status", "snapshot", "sync"].includes(cmd)) {
+    throw new Error(`Unknown command: ${cmd}. Run "magpie-keyhub --help".`);
+  }
+  const localOnly = (cmd === "groups" && !["on", "off"].includes(sub)) || (cmd === "keys" && sub === "move");
+  const ctx = localOnly ? { treeStore: new TreeStore(resolveMagpieConfigDir(flags["config-dir"])) } : buildContext(flags);
+  if (cmd === "snapshot" || cmd === "sync") {
+    const data = await snapshot(ctx, flags.period);
+    if (cmd === "snapshot") print(JSON.stringify(data, null, 2));
+    else {
+      publishSnapshot(ctx.configDir, data);
+      print(`Published ${data.groups.length} groups and ${data.keys.length} keys to the KeyHub page (${data.hasUsage ? data.period : "usage unavailable"}).`);
+    }
     return 0;
   }
-
-  const ctx = buildContext(flags);
 
   if (cmd === "status") {
     const tree = ctx.treeStore.load();
@@ -166,7 +177,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     try {
       const r = await ctx.client.listKeys();
       magpieOk = true;
-      magpieKeysCount = (r.keys || []).filter((k) => !k.admin && !k.browser && !k.readOnly).length;
+      magpieKeysCount = (r.keys || []).filter(ordinaryKey).length;
     } catch {
       // ignore
     }
@@ -200,18 +211,13 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     }
     if (sub === "create" || sub === "add") {
       const name = rest[0] || flags.name;
-      const budget = Number(flags.budget) > 0 ? { period: flags.period || "month", cost: Number(flags.budget) } : null;
       const g = ctx.treeStore.createGroup({
         name,
         slug: flags.slug,
         parentGroupId: flags.parent || "",
         owner: flags.owner || "",
         description: flags.description || flags.desc || "",
-        defaults: {
-          models: splitList(flags.models),
-          aliases: parseAliasesFlag(flags.aliases),
-          budget,
-        },
+        defaults: templateFlags(flags),
       });
       if (asJson) print(JSON.stringify(g, null, 2));
       else print(`Created group ${g.name} (${g.slug}, ${g.id})`);
@@ -220,6 +226,10 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     if (sub === "edit") {
       const target = rest[0];
       const patch = {};
+      const overrides = templateFlags(flags);
+      if (Object.keys(overrides).length) {
+        patch.defaults = { ...ctx.treeStore.getGroup(target)?.defaults, ...overrides };
+      }
       if (flags.name) patch.name = flags.name;
       if (flags.parent !== undefined) patch.parentGroupId = flags.parent === "none" ? "" : flags.parent;
       if (flags.owner !== undefined) patch.owner = flags.owner;
@@ -251,7 +261,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     if (!sub || sub === "list" || sub === "ls") {
       const { keys = [] } = await ctx.client.listKeys();
       const tree = ctx.treeStore.load();
-      const usable = keys.filter((k) => !k.admin && !k.browser && !k.readOnly).map((k) => ({
+      const usable = keys.filter(ordinaryKey).map((k) => ({
         ...k,
         groupId: tree.keyAssignments[k.id]?.groupId || "",
       }));
@@ -260,24 +270,32 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
       return 0;
     }
     if (sub === "create" || sub === "add") {
-      const name = rest[0] || flags.name;
+      const name = (rest[0] || flags.name || "").trim();
       if (!name) throw new Error("Key name is required");
       const tree = ctx.treeStore.load();
       const grp = flags.group ? ctx.treeStore.getGroup(flags.group) : null;
       if (flags.group && !grp) throw new Error(`Group "${flags.group}" not found`);
-      const defs = grp ? resolveGroupDefaults(grp.id, tree) : { models: [], aliases: {}, budget: null };
+      const defaults = { ...resolveGroupDefaults(grp?.id, tree), ...templateFlags(flags) };
 
+      // Magpie allows duplicate names and returns the entire list after add.
+      // Only apply a policy to the new ID, never an existing key with that name.
+      const before = await ctx.client.listKeys();
+      const previous = new Set(before.keys.map((key) => key.id));
       const added = await ctx.client.addKey({ name });
-      const created = (added.keys || []).find((k) => k.name === name) || (added.keys || []).slice(-1)[0];
-      if (!created) throw new Error("Magpie did not return created key");
-
-      const models = flags.models ? splitList(flags.models) : defs.models;
-      const aliases = flags.aliases ? parseAliasesFlag(flags.aliases) : defs.aliases;
-      const budget = Number(flags.budget) > 0 ? { period: flags.period || "month", cost: Number(flags.budget) } : defs.budget;
-
-      if (models.length) await ctx.client.setKeyModels(created.id, models);
-      if (Object.keys(aliases).length) await ctx.client.setKeyAliases(created.id, aliases);
-      if (budget) await ctx.client.setKeyLimit(created.id, { period: budget.period, cost: budget.cost });
+      const matches = (added.keys || []).filter((key) =>
+        ordinaryKey(key) && key.name === name && !previous.has(key.id));
+      if (matches.length !== 1 || !added.secret) {
+        throw new Error("Could not identify the new key. Inspect Magpie Gateway Keys before retrying.");
+      }
+      const created = matches[0];
+      try {
+        await ctx.client.applyTemplate(created.id, defaults);
+      } catch (error) {
+        // Keep a newly created key with an incomplete policy out of service.
+        const state = await ctx.client.setKeyEnabled(created.id, false)
+          .then(() => "paused", () => "possibly still active");
+        throw new Error(`New key ${created.id} has an incomplete policy and is ${state}. Check it in Magpie. ${error.message}`);
+      }
       if (grp || flags.owner || flags.note) {
         ctx.treeStore.assignKey(created.id, { groupId: grp?.id || "", owner: flags.owner || "", note: flags.note || "" });
       }
@@ -301,6 +319,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
     }
     if (sub === "move") {
       const kid = rest[0];
+      if (!flags.group) throw new Error("Specify --group <id-or-slug> or --group none.");
       const grp = flags.group && flags.group !== "none" ? ctx.treeStore.getGroup(flags.group) : null;
       if (flags.group && flags.group !== "none" && !grp) throw new Error(`Group "${flags.group}" not found`);
       ctx.treeStore.assignKey(kid, { groupId: grp?.id || "" });
@@ -332,7 +351,7 @@ export async function runCli(argv, io = { stdout: process.stdout, stderr: proces
   throw new Error(`Unknown command: ${positionals.join(" ")}. Run "magpie-keyhub --help".`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && fs.existsSync(process.argv[1]) && fs.realpathSync(process.argv[1]) === fileURLToPath(import.meta.url)) {
   runCli(process.argv.slice(2)).catch((err) => {
     process.stderr.write(`Error: ${err?.message || err}\n`);
     process.exit(1);
