@@ -6,6 +6,7 @@
   let zh = navigator.language.startsWith("zh");
   let data = null;
   let mode = "key";
+  let sort = { field: null, direction: 0 };
   let feedbackTimer;
   const closed = new Set();
   const drafts = { key: {}, group: {}, move: {} };
@@ -48,6 +49,18 @@
   };
   const usd = (n) => n > 0 && n < 0.001 ? "<$0.001" : "$" + n.toFixed(n > 0 && n < 0.1 ? 3 : 2);
   const number = (n) => n.toLocaleString(zh ? "zh-CN" : "en-US");
+  const sortValue = (item, field) => {
+    if (field === "name") return item.name.toLocaleLowerCase();
+    const usage = item.usage || item;
+    return usage[field] || 0;
+  };
+  const compareItems = (a, b) => {
+    if (!sort.field || !sort.direction) return 0;
+    const left = sortValue(a, sort.field);
+    const right = sortValue(b, sort.field);
+    const result = typeof left === "string" ? left.localeCompare(right, zh ? "zh-CN" : "en-US") : left - right;
+    return result * sort.direction || a.name.localeCompare(b.name, zh ? "zh-CN" : "en-US");
+  };
   const fields = () => Object.fromEntries(fieldIds.map((id) => [id, $(id).value.trim()]));
 
   async function copy(id) {
@@ -168,6 +181,8 @@
     }
     if (loose.keys.length) roots.push(loose);
 
+    const ordered = (items) => sort.field ? [...items].sort(compareItems) : items;
+
     const addRow = (item, depth, folder) => {
       const row = element("div", "", "row " + (folder ? "folder" : "key"));
       row.style.setProperty("--level", Math.min(depth, 8));
@@ -211,14 +226,14 @@
 
     function branch(g, depth, showAll) {
       const match = showAll || matches(g.name, g.slug);
-      const children = g.children.flatMap((child) => branch(child, depth + 1, match));
-      const items = g.keys.filter((key) => match || matches(key.name, key.id));
+      const children = ordered(g.children).flatMap((child) => branch(child, depth + 1, match));
+      const items = ordered(g.keys).filter((key) => match || matches(key.name, key.id));
       if (!match && !children.length && !items.length) return [];
       const row = addRow(g, depth, true);
       if (!query && closed.has(g.id)) return [row];
       return [row, ...children, ...items.map((key) => addRow(key, depth + 1, false))];
     }
-    $("rows").append(...roots.flatMap((root) => branch(root, 0, false)));
+    $("rows").append(...ordered(roots).flatMap((root) => branch(root, 0, false)));
     $("empty").hidden = $("rows").children.length > 0;
     $("empty").textContent = t(query ? "noResults" : "noKeys");
   }
@@ -270,6 +285,22 @@
     changeMode(mode);
   }
 
+  function updateSortButtons() {
+    for (const button of document.querySelectorAll(".sort-button")) {
+      const active = sort.field === button.dataset.sort && sort.direction;
+      button.dataset.direction = active === 1 ? "asc" : active === -1 ? "desc" : "";
+      button.setAttribute("aria-sort", active === 1 ? "ascending" : active === -1 ? "descending" : "none");
+    }
+  }
+
+  function changeSort(field) {
+    if (sort.field !== field) sort = { field, direction: -1 };
+    else if (sort.direction === -1) sort.direction = 1;
+    else sort = { field: null, direction: 0 };
+    updateSortButtons();
+    drawTree();
+  }
+
   async function reload() {
     $("refresh").disabled = true;
     $("notice").hidden = true;
@@ -297,11 +328,13 @@
   $("refresh").onclick = reload;
   $("period").onchange = updateSync;
   $("copy-sync").onclick = () => copy("sync-command");
+  for (const button of document.querySelectorAll(".sort-button")) button.onclick = () => changeSort(button.dataset.sort);
   $("builder").oninput = preview;
   // Magpie allows scripts in the frame, but not form submission.
   $("copy").onclick = () => copy("command");
   for (const btn of $("modes").children) btn.onclick = () => changeMode(btn.dataset.mode);
   updateSync();
+  updateSortButtons();
   translate(bridge?.theme);
   bridge?.onTheme?.(translate);
   bridge?.onVisibility?.((visible) => { if (visible) reload(); });

@@ -58,7 +58,12 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
   font-variant-numeric: tabular-nums;
 }
 .legend { color: var(--muted); background: var(--fill); padding-block: 7px; }
-.legend span:first-child { text-align: left; }
+.sort-button { border: 0; background: transparent; color: inherit; padding: 0; font-weight: 500; }
+.sort-button:first-child { text-align: left; }
+.sort-button:not(:first-child) { text-align: right; }
+.sort-button::after { content: ""; display: inline-block; width: 0; margin-left: 5px; color: var(--accent); }
+.sort-button[data-direction="asc"]::after { content: "↑"; width: auto; }
+.sort-button[data-direction="desc"]::after { content: "↓"; width: auto; }
 .row { border-bottom: 1px solid var(--line); min-height: 40px; }
 .row:hover { background: var(--fill); }
 .folder { font-weight: 600; }
