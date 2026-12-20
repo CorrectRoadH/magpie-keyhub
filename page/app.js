@@ -12,9 +12,6 @@
   const drafts = { key: {}, group: {}, move: {} };
   const fieldIds = ["name", "slug", "group", "models", "aliases", "budget", "cycle", "env"];
   const words = {
-    reload: ["重读快照", "Reload snapshot"], sync: ["如何同步", "How to sync"],
-    publish: ["更新分组和用量", "Update groups and usage"],
-    syncHelp: ["在运行 Magpie 的电脑上执行下面的命令，再点「重读快照」。分组名、Key 名称和用量将对能打开此页面的人可见。", "Run this on the Magpie host, then reload the snapshot. People who can open this page can see group names, key names and usage."],
     today: ["今天", "Today"], week: ["近 7 天", "Last 7 days"], month: ["近 30 天", "Last 30 days"], all: ["全部时间", "All time"],
     tree: ["Key 树", "Key tree"], project: ["项目 / Key", "Project / Key"],
     calls: ["调用", "Calls"], spend: ["费用", "Spend"], prepare: ["生成命令", "Prepare a command"],
@@ -31,8 +28,8 @@
     invalidSlug: ["标识可用小写字母、数字、中文、下划线和连字符", "Use lowercase letters, numbers, Chinese characters, underscores or hyphens."],
     invalidAliases: ["别名格式为 fast=group/fast，多组用逗号分隔", "Use comma-separated pairs such as fast=group/fast."],
     keyId: ["请输入有效的 Key ID", "Enter a valid key ID."],
-    noData: ["尚未同步。可以先生成命令，或查看上方的同步方法。", "No snapshot yet. Prepare a command now or follow the sync instructions above."],
-    unavailable: ["无法读取快照。请检查插件版本或重新同步。", "Cannot read the snapshot. Check the plugin version or sync again."],
+    noData: ["等待 Magpie 快照。", "Waiting for a Magpie snapshot."],
+    unavailable: ["无法读取 Magpie 快照。", "Cannot read the Magpie snapshot."],
     noResults: ["没有匹配的分组或 Key", "No matching groups or keys."],
     noKeys: ["还没有分组或 Key。", "No groups or keys yet."],
     ungrouped: ["未分组", "Ungrouped"], off: ["已停用", "Off"],
@@ -145,7 +142,6 @@
     $("rows").replaceChildren();
     $("legend").hidden = !data;
     $("search").disabled = !data;
-    $("refresh").hidden = demo;
     $("empty").hidden = false;
     $("stamp").textContent = "";
     if (!data) {
@@ -264,20 +260,10 @@
     return raw;
   }
 
-  function updateSync() {
-    $("sync-command").textContent = "npx magpie-keyhub sync --period " + $("period").value;
-  }
-
-  function showSync(open) {
-    $("sync-info").hidden = !open;
-    $("sync").setAttribute("aria-expanded", String(open));
-  }
-
   function translate(theme) {
     zh = (theme?.lang || navigator.language).startsWith("zh");
     document.documentElement.lang = zh ? "zh" : "en";
     for (const el of document.querySelectorAll("[data-text]")) el.textContent = t(el.dataset.text);
-    $("period").setAttribute("aria-label", zh ? "用量周期" : "Usage period");
     $("modes").setAttribute("aria-label", zh ? "操作" : "Action");
     $("search").placeholder = zh ? "搜索分组或 Key" : "Search groups or keys";
     $("search").setAttribute("aria-label", $("search").placeholder);
@@ -302,38 +288,26 @@
   }
 
   async function reload() {
-    $("refresh").disabled = true;
     $("notice").hidden = true;
     try {
       const options = demo ? { keyhubSnapshot: window.keyhubExample } : await bridge?.options?.get?.();
       data = validated(options?.keyhubSnapshot);
-      if (data) $("period").value = data.period;
       $("groups").replaceChildren(...(data?.groups || []).map((g) => new Option(g.name, g.slug)));
-      updateSync();
-      showSync(!data);
       drawTree();
       preview();
     } catch {
       $("notice").textContent = t("unavailable");
       $("notice").hidden = false;
-      showSync(true);
-    } finally {
-      $("refresh").disabled = false;
     }
   }
 
   $("demo").hidden = !demo;
   $("search").oninput = () => { drawTree(); preview(); };
-  $("sync").onclick = () => showSync($("sync-info").hidden);
-  $("refresh").onclick = reload;
-  $("period").onchange = updateSync;
-  $("copy-sync").onclick = () => copy("sync-command");
   for (const button of document.querySelectorAll(".sort-button")) button.onclick = () => changeSort(button.dataset.sort);
   $("builder").oninput = preview;
   // Magpie allows scripts in the frame, but not form submission.
   $("copy").onclick = () => copy("command");
   for (const btn of $("modes").children) btn.onclick = () => changeMode(btn.dataset.mode);
-  updateSync();
   updateSortButtons();
   translate(bridge?.theme);
   bridge?.onTheme?.(translate);

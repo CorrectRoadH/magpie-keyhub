@@ -13,26 +13,8 @@
         <h1>KeyHub <small id="demo" hidden>Demo</small></h1>
         <p id="summary"></p>
       </div>
-      <div class="tools">
-        <button id="refresh" data-text="reload" hidden></button>
-        <button id="sync" data-text="sync" aria-expanded="false" aria-controls="sync-info"></button>
-      </div>
     </header>
     <p id="notice" role="alert" hidden></p>
-    <section id="sync-info" hidden>
-      <h2 data-text="publish"></h2>
-      <p data-text="syncHelp"></p>
-      <div class="sync-row">
-        <select id="period" aria-label="Usage period">
-          <option value="today" data-text="today"></option>
-          <option value="7d" data-text="week"></option>
-          <option value="30d" selected data-text="month"></option>
-          <option value="all" data-text="all"></option>
-        </select>
-        <code id="sync-command"></code>
-        <button id="copy-sync" data-text="copy"></button>
-      </div>
-    </section>
     <div class="columns">
       <section class="tree">
         <div class="tree-head">
