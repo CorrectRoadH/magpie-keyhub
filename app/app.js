@@ -115,6 +115,31 @@
     node.append(...children.flat(Infinity).filter((child) => child !== null && child !== undefined && child !== ""));
     return node;
   }
+  // A single stroke style keeps icons aligned across host fonts and languages.
+  const paths = {
+    key: "M14 13a6 6 0 1 0-3-3L3 18v3h4v-3h3v-2z M17 7h.01",
+    folder: "M3 7V5a1 1 0 0 1 1-1h5l3 3h8a1 1 0 0 1 1 1v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
+    addFolder: "M21 11V9a2 2 0 0 0-2-2h-7L9 4H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h7 M18 14v8m-4-4h8",
+    plus: "M12 5v14M5 12h14",
+    search: "M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 1 1 13 0 M15 15l6 6",
+    calendar: "M5 5h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2M7 3v4m10-4v4M3 10h18",
+    down: "M6 9l6 6 6-6",
+    fold: "M7 3l5 5 5-5M7 21l5-5 5 5M4 12h16",
+    expand: "M7 8l5-5 5 5M7 16l5 5 5-5M4 12h16",
+    close: "M6 6l12 12M6 18 18 6",
+    calls: "M2 12h5l3-8 4 16 3-8h5",
+    tokens: "M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5",
+    cost: "M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0 M15 8.5h-5a1.75 1.75 0 0 0 0 3.5h4a1.75 1.75 0 0 1 0 3.5H9M12 6.5v11",
+  };
+  function icon(name) {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    const path = document.createElementNS(svg.namespaceURI, "path");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", paths[name]);
+    svg.append(path);
+    return svg;
+  }
   const button = (text, onclick, className = "") => el("button", { type: "button", onclick, className }, text);
   const number = (n) => n.toLocaleString(zh ? "zh-CN" : "en-US");
   const usd = (n) => n > 0 && n < 0.001 ? "<$0.001" : "$" + n.toLocaleString("en-US", {
@@ -148,10 +173,11 @@
     document.documentElement.lang = zh ? "zh" : "en";
     document.querySelector("h1").textContent = L("Key 中心", "KeyHub");
     if (window.keyhubDemo) document.querySelector("h1").append(" ", el("small", {}, "Demo"));
-    $("new-key").textContent = L("添加 Key", "Add key");
-    $("new-group").textContent = L("新建分组", "New group");
+    $("new-key").replaceChildren(icon("plus"), L("添加 Key", "Add key"));
+    $("new-group").replaceChildren(icon("addFolder"), L("新建分组", "New group"));
     $("period").replaceChildren(...[["today", L("今天", "Today")], ["7d", L("近 7 天", "Last 7 days")],
       ["30d", L("近 30 天", "Last 30 days")], ["all", L("全部时间", "All time")]].map(([value, text]) => new Option(text, value)));
+    $("overview-label").textContent = L("用量概览", "Usage overview");
     $("period").value = period;
     $("period").setAttribute("aria-label", L("用量周期", "Usage period"));
     $("search").placeholder = L("搜索分组、Key 或模型", "Search groups, keys or models");
@@ -218,7 +244,7 @@
     $("filters").replaceChildren(...filters().flatMap(([name, text, test]) => {
       const count = state.keys.filter(test).length;
       if (!count && name !== "all" && name !== filter) return [];
-      const node = button(text + " " + count, () => {
+      const node = button([text, " ", el("span", {}, count)], () => {
         filter = name;
         drawTree();
         $("filters").querySelector("[aria-pressed=true]")?.focus();
@@ -344,16 +370,22 @@
       $("empty").textContent = L("正在读取…", "Loading…");
       return;
     }
-    const total = Object.values(state.keys).reduce((sum, { id }) => {
+    const total = state.keys.reduce((sum, { id }) => {
       const spent = usage?.[id];
-      return spent ? { cost: sum.cost + spent.cost, tokens: sum.tokens + spent.tokens } : sum;
-    }, { cost: 0, tokens: 0 });
-    $("summary").textContent = [
+      return spent ? { calls: sum.calls + spent.calls, cost: sum.cost + spent.cost, tokens: sum.tokens + spent.tokens } : sum;
+    }, { calls: 0, cost: 0, tokens: 0 });
+    $("inventory").textContent = [
       L(state.keys.length + " 把 Key", state.keys.length + (state.keys.length === 1 ? " key" : " keys")),
       L(state.groups.length + " 个分组", state.groups.length + (state.groups.length === 1 ? " group" : " groups")),
-      usage ? usd(total.cost) + " · " + compact(total.tokens) + " tokens"
-        : usageError ? L("用量读取失败：", "Usage unavailable: ") + usageError : L("正在读取用量…", "Loading usage…"),
     ].join(" · ");
+    const metric = (name, label, value) => el("div", { className: "metric " + name },
+      el("span", {}, icon(name), label), el("strong", {}, value));
+    if (usage) {
+      $("summary").replaceChildren(metric("calls", L("调用次数", "Calls"), number(total.calls)),
+        metric("tokens", "Tokens", compact(total.tokens)), metric("cost", L("总费用", "Spend"), usd(total.cost)));
+    } else {
+      $("summary").replaceChildren(el("p", {}, usageError ? L("用量读取失败：", "Usage unavailable: ") + usageError : L("正在读取用量…", "Loading usage…")));
+    }
 
     drawFilters();
     drawBatch();
@@ -365,7 +397,8 @@
     const ordered = (items) => sort.field ? [...items].sort((a, b) =>
       (sort.field === "name" ? a.name.localeCompare(b.name, zh ? "zh-CN" : "en-US") : a[sort.field] - b[sort.field]) * sort.direction) : items;
     const active = document.activeElement;
-    const focused = active?.closest?.("[data-row]")?.dataset.row, onCheck = active?.classList.contains("check");
+    const focused = active?.closest?.("[data-row]")?.dataset.row;
+    const focusTarget = active?.matches(".check") ? ".check" : active?.matches(".disclosure") ? ".disclosure" : ".pick";
     const inside = (group) => [...group.children.flatMap(inside), ...group.keys.filter((key) => key.shown).map(({ id }) => id)];
 
     const row = (item, depth, folder) => {
@@ -374,9 +407,10 @@
       node.dataset.row = (folder ? "g:" : "k:") + item.id;
       node.style.setProperty("--level", Math.min(depth, 8));
       node.classList.toggle("active", Boolean(item.id) && panel?.spec.id === item.id);
+      node.classList.toggle("root", depth === 0);
       const name = el("div", { className: "identity" });
       if (folder) {
-        const toggle = button(open ? "⌄" : "›", () => {
+        const toggle = button(icon("down"), () => {
           if (open) closed.add(item.id); else closed.delete(item.id);
           drawTree();
         }, "disclosure");
@@ -387,12 +421,14 @@
       }
       const pick = button("", () => item.id && show({ kind: folder ? "group" : "key", id: item.id }), "pick");
       pick.title = item.id ? item.name + " · " + (folder ? item.slug : item.id) : item.name;
-      pick.append(el("span", { className: folder ? "folder-icon" : "key-icon" }), el("span", { className: "label" }, item.name));
+      pick.append(icon(folder ? "folder" : "key"), el("span", { className: "label" }, item.name));
       if (!folder && item.off) pick.append(el("small", {}, L("已停用", "Off")));
       else if (!folder && neverUsed(item)) pick.append(el("small", {}, L("从未使用", "Never used")));
       else if (!folder && isIdle(item)) pick.append(el("small", { title: L("所选周期内没有调用", "No calls in this period") }, L("闲置", "Idle")));
+      const ids = folder ? inside(item) : [item.id];
+      if (folder) pick.append(el("span", { className: "count", "aria-hidden": "true" }, ids.length));
       name.append(pick);
-      node.append(checkbox(folder ? inside(item) : [item.id], item.name), name, folder ? el("span") : limitCell(item),
+      node.append(checkbox(ids, item.name), name, folder ? el("span") : limitCell(item),
         el("span", {}, usage ? number(item.calls) : "–"), el("span", {}, usage ? usd(item.cost) : "–"));
       return node;
     };
@@ -407,16 +443,29 @@
       return [self, ...children, ...keys.map((key) => row(key, depth + 1, false))];
     };
     const roots = buildTree();
+    drawFold(roots, narrowed);
     $("rows").replaceChildren(...ordered(roots).flatMap((group) => branch(group, 0, false)));
     const all = checkbox(roots.flatMap(inside), L("当前列出的全部 Key", "all listed keys"));
     all.id = "check-all";
     const allFocused = active?.id === "check-all";
     $("legend").replaceChildren(all, ...legend);
     if (allFocused) all.focus();
-    if (focused) [...$("rows").children].find((node) => node.dataset.row === focused)?.querySelector(onCheck ? ".check" : ".pick").focus({ preventScroll: true });
+    if (focused) [...$("rows").children].find((node) => node.dataset.row === focused)?.querySelector(focusTarget)?.focus({ preventScroll: true });
     $("empty").hidden = $("rows").children.length > 0;
     $("empty").textContent = narrowed ? L("没有匹配的分组或 Key", "No matching groups or keys")
       : L("还没有 Key。点右上角「添加 Key」创建第一把。", "No keys yet. Use Add key to create the first one.");
+  }
+
+  function drawFold(roots, narrowed) {
+    const branches = roots.filter((item) => item.children.length || item.keys.length);
+    const expand = branches.length > 0 && branches.every((item) => closed.has(item.id));
+    $("fold").replaceChildren(icon(expand ? "expand" : "fold"), expand ? L("全部展开", "Expand all") : L("全部折叠", "Collapse all"));
+    $("fold").disabled = narrowed || !branches.length;
+    $("fold").onclick = () => {
+      if (expand) closed.clear();
+      else for (const item of branches) closed.add(item.id);
+      drawTree();
+    };
   }
 
   // ---- Form fields ----
@@ -682,17 +731,20 @@
     $("main").classList.add("with-panel");
     if (spec.kind === "key") drawKey(item, spec); else drawGroup(item, spec);
     drawTree();
-    $("panel").scrollTop = 0;
   }
 
   function fillPanel(title, subtitle, submit, ...content) {
-    const dismiss = button("×", close, "dismiss");
+    const dismiss = button(icon("close"), close, "dismiss");
     dismiss.setAttribute("aria-label", L("关闭", "Close"));
     const body = el("div", { className: "form" }, content);
     body.oninput = touch;
     body.onkeydown = (event) => { if (submit && event.key === "Enter" && event.target.matches("input") && !event.isComposing) submit(); };
     $("panel").setAttribute("aria-label", title);
-    $("panel").replaceChildren(el("div", { className: "panel-head" }, el("div", {}, el("h2", {}, title), subtitle ? el("p", {}, subtitle) : null), dismiss), body);
+    const heading = el("div", { className: "heading" },
+      el("span", { className: "emblem" }, icon(panel.spec.kind === "group" ? "folder" : "key")),
+      el("div", {}, el("h2", {}, title), subtitle ? el("p", {}, subtitle) : null));
+    $("panel").replaceChildren(el("div", { className: "panel-head" }, heading, dismiss), body);
+    $("panel").scrollTop = 0;
   }
 
   const blank = { models: [], aliases: {}, accounts: [], budget: null, limits: [], maxConcurrency: 0, maxSessions: 0 };
@@ -819,7 +871,7 @@
       openPanel(spec);
       toast(L("已保存", "Saved"));
     });
-    const fields = [field(L("名称", "Name"), name), field(L("分组", "Group"), group), note, policy.node,
+    const fields = [el("div", { className: "grid" }, field(L("名称", "Name"), name), field(L("分组", "Group"), group)), note, policy.node,
       panel.error, el("div", { className: "actions end" }, button(L("取消", "Cancel"), close), button(key ? L("保存", "Save") : L("添加 Key", "Add key"), submit, "primary"))];
     if (!key) {
       fillPanel(L("添加 Key", "Add key"), "", submit, fields);
@@ -897,10 +949,11 @@
       openPanel({ kind: "group", id });
       toast(L("已保存", "Saved"));
     });
-    const fields = [field(L("名称", "Name"), name), group ? null : field(L("标识（选填，供命令行使用）", "Slug (optional, for the CLI)"), slug),
-      field(L("上级分组", "Parent group"), parent),
-      el("div", {}, el("h3", {}, L("新 Key 模板", "Template for new keys")),
-        el("p", {}, L("在此分组添加 Key 时自动填入。已有的 Key 不会自动改变。", "Filled in when a key is added here. Existing keys do not change by themselves."))),
+    const templateTitle = el("div", { className: "template-title" }, el("h3", {}, L("新 Key 模板", "Template for new keys")));
+    const fields = [el("div", { className: "grid" }, field(L("名称", "Name"), name), field(L("上级分组", "Parent group"), parent)),
+      group ? null : field(L("标识（选填，供命令行使用）", "Slug (optional, for the CLI)"), slug),
+      el("div", { className: "template" }, templateTitle,
+        el("p", {}, L("创建 Key 时自动填入。已有 Key 保持不变。", "Prefills new keys. Existing keys stay unchanged."))),
       policy.node, panel.error,
       el("div", { className: "actions end" }, button(L("取消", "Cancel"), close), button(group ? L("保存", "Save") : L("新建分组", "Create group"), submit, "primary"))];
     if (!group) {
@@ -913,7 +966,7 @@
       for (const item of state.groups) if (inside.has(item.parentGroupId)) inside.add(item.id);
     }
     const keys = state.keys.filter((key) => inside.has(key.groupId));
-    const add = button(L("在此添加 Key", "Add key here"), () => show({ kind: "key", groupId: group.id }));
+    const add = button([icon("plus"), L("在此添加 Key", "Add key here")], () => show({ kind: "key", groupId: group.id }));
     add.disabled = !state.canManage;
     const enable = async (enabled) => {
       if (await mayLeave()) run(async () => {
@@ -933,9 +986,10 @@
       if (await mayLeave()) previewTemplate(group);
     });
     apply.disabled = !state.canManage || !keys.length;
+    templateTitle.append(apply);
     fillPanel(group.name, group.slug + " · " + L(keys.length + " 把 Key", keyCount(keys.length)), submit,
-      el("div", { className: "actions" }, add, button(L("新建子分组", "New subgroup"), () => show({ kind: "group", parentGroupId: group.id }))),
-      fields, el("div", { className: "manage" }, apply, off, on, button(L("删除分组", "Delete group"), async () => {
+      el("div", { className: "actions shortcuts" }, add, button([icon("addFolder"), L("新建子分组", "New subgroup")], () => show({ kind: "group", parentGroupId: group.id }))),
+      fields, el("div", { className: "manage" }, off, on, button(L("删除分组", "Delete group"), async () => {
         if (!await confirmAction(L("删除分组「" + group.name + "」？", "Delete group " + group.name + "?"),
           L("其中的 Key 和子分组会移到上一级，Key 仍然有效。", "Its keys and subgroups move up one level. The keys keep working."), L("删除", "Delete"))) return;
         run(async () => {
@@ -989,6 +1043,9 @@
   }
 
   // ---- Start ----
+  $("brand").append(icon("key"));
+  $("search").before(icon("search"));
+  $("period").before(icon("calendar"));
   $("new-key").onclick = () => {
     const { kind, id } = panel?.spec || {};
     show({ kind: "key", groupId: kind === "group" ? id : state.keys.find((key) => key.id === id)?.groupId || "" });

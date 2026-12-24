@@ -123,4 +123,52 @@ test("a phone shows limits without sideways scrolling", async (t) => {
   await app.getByText("$9.00 / $10.00").waitFor();
   await shot(page, "phone");
   assert.equal(await app.locator("html").evaluate((root) => root.scrollWidth <= root.clientWidth), true);
+  await app.locator(".key .pick").click();
+  await app.locator(".plot").waitFor();
+  assert.ok(await app.locator("#panel").evaluate((node) => node.scrollWidth <= node.clientWidth));
+  await app.getByRole("button", { name: "Close", exact: true }).click();
+  assert.ok(await app.locator(".key .pick").isVisible());
+});
+
+test("hover keeps tree geometry stable and folding preserves selection and totals", async (t) => {
+  const { page, store, visit } = await open(t, { width: 1100, height: 720 });
+  const root = store.createGroup({ name: "Reader" });
+  const group = store.createGroup({ name: "Production", parentGroupId: root.id });
+  store.assignKey("k_existing", { groupId: group.id });
+  const app = await visit();
+  await app.locator(".calls").getByText("14", { exact: true }).waitFor();
+  const key = app.getByLabel("Select existing-prod");
+  const metrics = (locator) => locator.evaluate((node) => {
+    const size = (item) => {
+      const { x, y, width, height } = item.getBoundingClientRect();
+      return { x, y, width, height, font: getComputedStyle(item).fontSize };
+    };
+    return [size(node), ...[...node.querySelectorAll(".label, svg")].map(size)];
+  });
+  for (const selector of [".folder .disclosure", ".folder .pick", ".key .pick"]) {
+    const target = app.locator(selector).first();
+    await page.mouse.move(0, 0);
+    const before = await metrics(target);
+    await target.hover();
+    assert.deepEqual(await metrics(target), before, selector);
+    await page.mouse.move(0, 0);
+    assert.deepEqual(await metrics(target), before, selector);
+  }
+  await key.check();
+  await app.getByRole("button", { name: "Collapse all" }).click();
+  assert.equal(await app.locator(".key").count(), 0);
+  await app.locator("#search").fill("existing");
+  assert.ok(await key.isChecked());
+  assert.ok(await app.locator("#fold").isDisabled());
+  await app.locator("#search").fill("missing");
+  assert.equal(await app.locator(".calls strong").textContent(), "14");
+  await app.locator("#search").fill("");
+  assert.equal(await app.locator(".key").count(), 0);
+  await app.getByRole("button", { name: "Expand all" }).click();
+  assert.ok(await key.isChecked());
+  await app.locator(".key .pick").click();
+  await app.locator(".plot").waitFor();
+  const save = await app.getByRole("button", { name: "Save", exact: true }).boundingBox();
+  assert.ok(save.y + save.height <= page.viewportSize().height);
+  await shot(page, "tree-editor");
 });

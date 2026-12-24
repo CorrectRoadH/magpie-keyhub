@@ -81,6 +81,16 @@ others. Keys in a subgroup follow that subgroup's effective template.
 Without an Admin Gateway Key the page lists local keys, lets groups be edited and
 explains how to enable management.
 
+## Page layout
+
+The header shows inventory counts and creation actions. The tree shows calls,
+tokens and spend for the selected period across all keys. Search and filters
+only narrow the rows. Collapsing groups changes visibility for this page session
+and preserves selection. Search and filters expand matching branches temporarily.
+Hover changes color only. The editor keeps save and cancel together, separate
+from operations on existing keys. On small screens the editor takes the full
+viewport. All layout and disclosure state stays in the page.
+
 ## History
 
 0.6 adds batches, applying templates, several limits per key, accounts and usage by

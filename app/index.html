@@ -9,12 +9,14 @@
 <body>
   <main id="main">
     <header>
-      <div>
-        <h1>KeyHub</h1>
-        <p id="summary" role="status"></p>
+      <div class="heading">
+        <span class="emblem" id="brand"></span>
+        <div>
+          <h1>KeyHub</h1>
+          <p id="inventory"></p>
+        </div>
       </div>
       <div class="actions">
-        <select id="period"></select>
         <button type="button" id="new-group"></button>
         <button type="button" id="new-key" class="primary"></button>
       </div>
@@ -22,8 +24,15 @@
     <div id="notice" class="notice" role="alert" hidden></div>
     <div class="columns">
       <section class="tree">
+        <div class="overview">
+          <div id="summary" role="status"></div>
+          <div class="period"><span id="overview-label"></span><select id="period"></select></div>
+        </div>
         <div class="tree-head">
-          <input type="search" id="search" autocomplete="off">
+          <div class="tools">
+            <div class="search"><input type="search" id="search" autocomplete="off"></div>
+            <button type="button" id="fold" disabled></button>
+          </div>
           <div id="filters" class="filters" role="group"></div>
         </div>
         <div id="batch" class="batch" role="group" hidden></div>
