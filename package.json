@@ -1,15 +1,18 @@
 {
   "name": "magpie-keyhub",
   "version": "0.4.2",
-  "description": "A static Magpie page and CLI for grouping native Gateway Keys, preparing commands and reviewing usage.",
+  "description": "Add and manage native Magpie Gateway Keys from a page: project groups, templates, limits and live usage, with a matching CLI.",
   "type": "module",
+  "main": "index.mjs",
   "bin": {
     "magpie-keyhub": "cli/index.mjs"
   },
   "files": [
+    "index.mjs",
     "lib",
     "cli",
     "page",
+    "app",
     "README.md",
     "LICENSE"
   ],
@@ -44,8 +47,8 @@
   "magpie": {
     "name": "KeyHub",
     "summary": {
-      "en": "Organize Magpie Gateway Keys by project, review usage snapshots and prepare CLI commands. No background service or extra port.",
-      "zh": "按项目查看原生 Key 分组与用量快照，生成创建和管理命令。纯页面插件，无需启动服务或占用端口。"
+      "en": "Add, edit, rotate and group Magpie Gateway Keys on one page, with limits and live usage by project. Runs a small service on 127.0.0.1.",
+      "zh": "在页面上添加、修改、轮换和分组管理原生 Key，按项目查看限额与实时用量。会在本机 127.0.0.1 运行一个小服务。"
     },
     "page": {
       "title": "KeyHub",
@@ -55,7 +58,11 @@
         "zh-TW": "Key 中心"
       },
       "file": "page/index.html",
-      "icon": "page/icon.svg"
+      "icon": "page/icon.svg",
+      "service": {
+        "port": 3517,
+        "option": "port"
+      }
     },
     "permissions": [],
     "icon": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4Ij48cmVjdCB4PSI4IiB5PSI4IiB3aWR0aD0iMTEyIiBoZWlnaHQ9IjExMiIgcng9IjI2IiBmaWxsPSIjMTExODI3Ii8+PGNpcmNsZSBjeD0iNDgiIGN5PSI1OCIgcj0iMTgiIGZpbGw9Im5vbmUiIHN0cm9rZT0iIzM4YmRmOCIgc3Ryb2tlLXdpZHRoPSIxMCIvPjxwYXRoIGQ9Ik02MyA1OGgzM3YxMGgtOHYxMGgtMTB2LTEwaC0xNXoiIGZpbGw9IiMzOGJkZjgiLz48Y2lyY2xlIGN4PSI0OCIgY3k9IjU4IiByPSI1IiBmaWxsPSIjZjU5ZTBiIi8+PHJlY3QgeD0iMjgiIHk9Ijg2IiB3aWR0aD0iNzIiIGhlaWdodD0iMTAiIHJ4PSI1IiBmaWxsPSIjMzM0MTU1Ii8+PHJlY3QgeD0iMjgiIHk9Ijg2IiB3aWR0aD0iNDYiIGhlaWdodD0iMTAiIHJ4PSI1IiBmaWxsPSIjMjJjNTVlIi8+PC9zdmc+"

@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>KeyHub for Magpie · Gateway Key groups and templates</title>
-  <meta name="description" content="A static Magpie plugin and CLI for organizing native Gateway Keys by project. Review usage snapshots and prepare commands without opening another port.">
+  <meta name="description" content="A Magpie plugin and CLI for adding and managing native Gateway Keys by project, with templates, limits and live usage.">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 128 128'%3E%3Crect x='8' y='8' width='112' height='112' rx='26' fill='%23232327'/%3E%3Ccircle cx='48' cy='58' r='18' fill='none' stroke='%23a5b4fc' stroke-width='10'/%3E%3Cpath d='M63 58h33v10h-8v10h-10v-10h-15z' fill='%23a5b4fc'/%3E%3Ccircle cx='48' cy='58' r='5' fill='%236fd99b'/%3E%3C/svg%3E">
   <style>
     :root {
@@ -73,9 +73,9 @@
 
     <section class="hero">
       <div class="pill">Magpie page plugin + CLI</div>
-      <h1>Group Magpie keys by project</h1>
+      <h1>Manage Magpie keys by project</h1>
       <p class="lead">
-        Browse a snapshot of your Gateway Keys, see what each project spent and prepare a command for the next key. The CLI applies your templates directly in Magpie.
+        Add a Gateway Key, set its models and limits, and see what each project spends, all on one page in Magpie.
       </p>
       <div class="cta">
         <a class="btn primary" href="demo/index.html">Try the demo →</a>
@@ -85,7 +85,7 @@
 
     <div class="demo-frame">
       <div class="demo-bar">
-        <span>Sample data · Select a group to prepare a command</span>
+        <span>Sample data · Add a key or select one to edit it</span>
         <a href="demo/index.html" target="_blank" rel="noopener">Open fullscreen ↗</a>
       </div>
       <iframe src="demo/index.html" title="Magpie KeyHub Live Demo"></iframe>
@@ -93,27 +93,27 @@
 
     <div class="grid">
       <div class="card">
-        <h3>No extra server</h3>
-        <p>Magpie serves a static page. Clients keep using Magpie’s <code>/v1</code> and their current keys, even after you remove the plugin.</p>
+        <h3>Out of the request path</h3>
+        <p>Clients keep using Magpie’s <code>/v1</code> and native keys, even after you remove the plugin.</p>
       </div>
       <div class="card">
         <h3>Nested groups</h3>
-        <p>Organize projects and environments in one tree. Search by group or key and select a row to prepare a command.</p>
+        <p>Organize projects and environments in one tree. Search by group, key or model and select a row to edit it.</p>
       </div>
       <div class="card">
-        <h3>Usage snapshots</h3>
-        <p>Run <code>npx magpie-keyhub sync</code> on the Magpie host to publish a dated snapshot of calls and spending by group.</p>
+        <h3>Live usage and limits</h3>
+        <p>See calls and spending by group, how close each key is to its limit and which keys are idle.</p>
       </div>
       <div class="card">
         <h3>Group templates</h3>
-        <p>Review the command in the page, then run it in your terminal. The CLI applies inherited models, aliases and limits to the new key.</p>
+        <p>A new key starts with the models, aliases and limits of its group. Adjust them before you create it.</p>
       </div>
     </div>
 
     <section class="section" id="install">
       <h2>Install as a Magpie Page Plugin</h2>
       <pre>magpie plugin add magpie-keyhub</pre>
-      <p style="color:var(--muted)">The page follows Magpie’s theme and language. To display your tree, run the sync command below on the same host and reload the snapshot. Anyone with access to the plugin page can see the names and usage you publish.</p>
+      <p style="color:var(--muted)">The page follows Magpie’s theme and language. It uses a small service on 127.0.0.1. Anyone who can open the page can manage your Gateway Keys, so protect access to Magpie Web.</p>
     </section>
 
     <section class="section" id="cli">

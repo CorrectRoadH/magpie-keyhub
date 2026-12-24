@@ -1,118 +1,199 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import vm from "node:vm";
+
+import { createContext } from "../lib/operations.mjs";
+import { renderApp, startService } from "../lib/service.mjs";
+import { TreeStore } from "../lib/tree.mjs";
+import { fakeMagpie, fixture } from "./support.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
 const pkg = JSON.parse(read("package.json"));
 
-function sandbox(t) {
+function request(port, target, { method = "GET", headers = {}, body } = {}) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", port, path: target, method, headers }, async (res) => {
+      const chunks = [];
+      for await (const chunk of res) chunks.push(chunk);
+      resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString("utf8") });
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
+
+async function start(t, { admin = true } = {}) {
+  const dir = fixture(t);
+  const fake = await fakeMagpie(t);
+  const flags = { "config-dir": dir, gateway: fake.url, "public-url": "https://magpie.example.com", ...(admin && { "admin-key": "sk-magpie-admin-test" }) };
+  if (!admin) fs.writeFileSync(path.join(dir, "caller-keys.json"), JSON.stringify([{ id: "k_existing", name: "existing-prod", secret: "sk-magpie-existing" }]));
+  const service = startService({ port: 0, context: () => createContext(flags) });
+  await service.ready;
+  t.after(service.close);
+  const { port } = service.server.address();
+  const page = await request(port, "/");
+  const token = page.text.match(/keyhubToken="([0-9a-f]{48})"/)[1];
+  const call = async (name, body, headers = {}) => {
+    const res = await request(port, "/api/" + name, {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body), headers: { "x-keyhub-token": token, ...headers },
+    });
+    return { status: res.status, headers: res.headers, data: JSON.parse(res.text), text: res.text };
+  };
+  return { dir, fake, port, page, token, call, store: new TreeStore(dir) };
+}
+
+test("the manifest declares one local service, no reads and only existing files", () => {
+  assert.equal(pkg.main, "index.mjs");
+  assert.deepEqual(pkg.magpie.page.service, { port: 3517, option: "port" });
+  assert.deepEqual(pkg.magpie.permissions, []);
+  assert.ok(!("hooks" in pkg.magpie) && !pkg.dependencies && pkg.keywords.includes("magpie-page"));
+  for (const file of pkg.files) assert.ok(fs.existsSync(path.join(root, file)), file);
+  for (const [, file] of read(pkg.magpie.page.file).matchAll(/(?:src|href)="([^"]+)"/g)) {
+    if (file !== "_magpie/bridge.js") read("page/" + file);
+  }
+  // The app is written into one document.
+  assert.doesNotMatch(read("app/app.js"), /<\/script|<!--|innerHTML|localStorage/);
+  assert.doesNotMatch(renderApp({ nonce: "n", token: "t" }), /src="|href="/);
+});
+
+test("the npm bin works through a symlink and retired commands are gone", (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "keyhub-page-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const bin = path.join(dir, "magpie-keyhub");
   fs.symlinkSync(path.join(root, pkg.bin["magpie-keyhub"]), bin);
-  const env = { PATH: dir + path.delimiter + process.env.PATH, XDG_CONFIG_HOME: dir, HOME: dir };
-  return { dir, bin, env, options: { cwd: dir, env, encoding: "utf8", timeout: 5000 } };
-}
-
-test("Magpie loads only static page assets, with no host module, service or requested reads", () => {
-  assert.ok(!("main" in pkg) && !("exports" in pkg));
-  assert.ok(!("service" in pkg.magpie.page));
-  assert.ok(!("hooks" in pkg.magpie) && !("options" in pkg.magpie));
-  assert.deepEqual(pkg.magpie.permissions, []);
-  assert.ok(pkg.keywords.includes("magpie-page"));
-  assert.ok(!pkg.dependencies);
-  const html = read(pkg.magpie.page.file);
-  assert.match(html, /src="_magpie\/bridge\.js"/);
-  assert.doesNotMatch(html, /<form\b|type="submit"|type="module"/);
-  for (const [, file] of html.matchAll(/(?:src|href)="([^"]+)"/g)) {
-    if (file === "_magpie/bridge.js") continue;
-    const asset = read("page/" + file);
-    assert.doesNotMatch(asset, /\bfetch\(|XMLHttpRequest|localStorage|location\.replace|\.service\b|\.options\.set\(/);
+  const options = { cwd: dir, env: { PATH: process.env.PATH, HOME: dir }, encoding: "utf8", timeout: 5000 };
+  assert.match(execFileSync(bin, ["--help"], options), /magpie-keyhub keys/);
+  for (const command of ["serve", "sync", "snapshot"]) {
+    assert.match(spawnSync(bin, [command], options).stderr, new RegExp("Unknown command: " + command));
   }
-  for (const dir of ["page", "cli", "lib"]) {
-    for (const file of fs.readdirSync(path.join(root, dir))) {
-      assert.doesNotMatch(read(dir + "/" + file), /3517|createServer\(|\.listen\(|Bun\.serve|KEYHUB_TOKEN/);
+});
+
+test("only the page of this run reaches the API", async (t) => {
+  const { port, page, token, call, fake } = await start(t);
+  assert.equal(page.status, 200);
+  assert.equal(page.headers["access-control-allow-origin"], undefined);
+  assert.match(page.headers["content-security-policy"], /frame-ancestors 'self' wails: http:\/\/wails\.localhost$/);
+  assert.match(page.headers["content-security-policy"], new RegExp(`connect-src 'self' http://127\\.0\\.0\\.1:${port}`));
+  assert.equal((await request(port, "/", { headers: { origin: "null" } })).headers["access-control-allow-origin"], undefined);
+  assert.equal((await request(port, "/", { headers: { host: "evil.example:" + port } })).status, 403);
+  assert.equal((await request(port, "/api/state", { headers: { host: "evil.example", "x-keyhub-token": token } })).status, 403);
+  assert.equal((await call("state", null, { "x-keyhub-token": "0".repeat(48) })).status, 401);
+  assert.equal((await call("key-remove", { id: "k_existing" }, { "x-keyhub-token": "" })).status, 401);
+  assert.equal((await call("state", null, { origin: "null" })).headers["access-control-allow-origin"], "null");
+  assert.equal((await call("state", null, { origin: "https://evil.example" })).headers["access-control-allow-origin"], undefined);
+  assert.equal((await request(port, "/api/state", { method: "OPTIONS", headers: { origin: "null" } })).status, 204);
+  assert.equal((await call("constructor")).status, 404);
+  assert.equal((await call("toString", {})).status, 404);
+  assert.equal((await request(port, "/api/key-create", { method: "POST", headers: { "x-keyhub-token": token }, body: "[]" })).status, 400);
+  assert.ok(!fake.requests.some(({ pathname }) => pathname.endsWith("-key")));
+});
+
+test("the page adds, edits, rotates and removes keys, and reveals a secret once", async (t) => {
+  const { fake, call, store } = await start(t);
+  const { data: { id: groupId } } = await call("group-create", {
+    name: "Reader", defaults: { models: ["openai/*"], budget: { cost: 80, period: "week" }, maxConcurrency: 3 },
+  });
+  const made = (await call("key-create", { name: "worker", groupId, policy: { budget: { cost: 5, period: "day" } } })).data;
+  const key = fake.keys.find(({ id }) => id === made.id);
+  assert.equal(made.secret, "sk-magpie-" + made.id);
+  assert.deepEqual([key.models, key.limit, key.maxConcurrency], [["openai/*"], { cost: 5, period: "day" }, 3]);
+  assert.equal(store.load().keyAssignments[made.id].groupId, groupId);
+
+  key.accounts = ["private-account"];
+  assert.equal((await call("key-update", { id: made.id, name: "renamed", groupId: "", models: [], budget: null, maxConcurrency: 0, aliases: { fast: "group/fast" } })).status, 200);
+  assert.deepEqual([key.name, key.models, key.limit, key.maxConcurrency, key.aliases], ["renamed", [], undefined, 0, { fast: "group/fast" }]);
+  assert.deepEqual(key.accounts, ["private-account"]);
+  assert.equal(store.load().keyAssignments[made.id], undefined);
+
+  const { data, text } = await call("state");
+  assert.equal(data.canManage, true);
+  assert.deepEqual(data.keys.map(({ name }) => name), ["existing-prod", "renamed"]);
+  assert.doesNotMatch(text, /sk-magpie|masked|private-account|internal-/);
+
+  await call("key-enable", { id: made.id, enabled: false });
+  assert.equal(key.off, true);
+  assert.equal((await call("key-rotate", { id: made.id })).data.secret, "sk-magpie-rotated");
+  await call("key-remove", { id: made.id });
+  assert.ok(!fake.keys.includes(key));
+});
+
+test("privileged keys, custom limits and invalid values are refused without a write", async (t) => {
+  const { fake, call } = await start(t);
+  const existing = fake.keys.find(({ id }) => id === "k_existing");
+  for (const id of ["admin", "readonly", "browser", "library", "missing"]) {
+    for (const action of ["key-update", "key-enable", "key-rotate", "key-remove"]) {
+      assert.equal((await call(action, { id, name: "x", enabled: false })).status, 404, action + " " + id);
     }
   }
-  assert.ok(!fs.existsSync(path.join(root, "server.mjs")));
+  for (const body of [{ name: " " }, { budget: { cost: -1, period: "day" } }, { budget: { cost: 1, period: "year" } }, { maxSessions: 1.5 }, { models: "a" }]) {
+    assert.equal((await call("key-update", { id: "k_existing", ...body })).status, 400, JSON.stringify(body));
+  }
+  for (const limits of [{ limit: { period: "days", days: 3, cost: 1 } }, { limit: { period: "day", cost: 1, models: ["a/b"] } },
+    { limit: { period: "day", cost: 1 }, moreLimits: [{ period: "month", cost: 9 }] }]) {
+    Object.assign(existing, { limit: undefined, moreLimits: undefined }, limits);
+    const { data } = await call("state");
+    assert.deepEqual([data.keys[0].customLimits, data.keys[0].budget], [true, null]);
+    assert.match((await call("key-update", { id: "k_existing", budget: { cost: 1, period: "day" } })).data.error, /custom limits/);
+  }
+  assert.ok(!fake.requests.some(({ pathname }) => /-key$/.test(pathname)));
+  assert.equal((await call("key-create", { name: "bad", policy: { models: ["invalid-model"] } })).status, 502);
+  assert.equal(fake.keys.at(-1).off, true);
 });
 
-test("the npm bin works through a symlink and the old serve entry is gone", (t) => {
-  const { bin, options } = sandbox(t);
-  assert.match(execFileSync(bin, ["--help"], options), /magpie-keyhub sync/);
-  const removed = spawnSync(bin, ["serve"], options);
-  assert.equal(removed.status, 1);
-  assert.match(removed.stderr, /Unknown command: serve/);
+test("group changes stay in the tree and group switches skip deleted keys", async (t) => {
+  const { fake, call, store } = await start(t);
+  const { data: { id: parent } } = await call("group-create", { name: "Reader", defaults: { models: ["group/fast"] } });
+  const { data: { id: child } } = await call("group-create", { name: "Prod", parentGroupId: parent });
+  store.assignKey("k_existing", { groupId: child });
+  store.assignKey("k_deleted", { groupId: child });
+  assert.deepEqual((await call("group-enable", { id: parent, enabled: false })).data, { count: 1 });
+  assert.equal(fake.keys.find(({ id }) => id === "k_existing").off, true);
+  assert.match((await call("group-update", { id: parent, name: "Reader", parentGroupId: child })).data.error, /Circular/);
+  await call("group-update", { id: parent, name: "Books", defaults: { maxSessions: 2 } });
+  const { groups } = (await call("state")).data;
+  assert.equal(groups[0].name, "Books");
+  assert.deepEqual([groups[1].effective.models, groups[1].effective.maxSessions, groups[1].defaults.models], [["group/fast"], 2, []]);
+  await call("group-remove", { id: child });
+  assert.equal(store.load().keyAssignments.k_existing.groupId, parent);
+  assert.ok(fake.keys.some(({ id }) => id === "k_existing"));
 });
 
-test("POSIX command previews preserve user values as single arguments", () => {
-  const command = vm.runInNewContext(read("page/commands.js") + "\nkeyhubCommand");
-  const args = (preview) => execFileSync("sh", ["-c",
-    'npx() { printf "%s\\n" "$@"; }\n' + preview], { encoding: "utf8" }).trim().split("\n");
-  const name = "Reader's $(printf expanded) & worker";
-  const flags = { name, group: "prod", models: "openai/*,group/fast", env: "my folder/.env", budget: "22", cycle: "week" };
-  assert.deepEqual(args(command("key", flags)), [
-    "magpie-keyhub", "keys", "create", "--name=" + name, "--group=prod", "--models=openai/*,group/fast",
-    "--budget=22", "--period=week", "--write-env=my folder/.env",
-  ]);
-  assert.deepEqual(args(command("group", { name: "测试", group: "reader", slug: "test" })),
-    ["magpie-keyhub", "groups", "create", "--name=测试", "--slug=test", "--parent=reader"]);
-  assert.deepEqual(args(command("move", { name: "abc", group: "prod" })),
-    ["magpie-keyhub", "keys", "move", "abc", "--group=prod"]);
-  assert.equal(command("key", {}), "");
-  assert.throws(() => command("key", { name: "line\nbreak" }), /invalid/);
-  assert.throws(() => command("key", { name, budget: "-1" }), /invalidBudget/);
-  assert.throws(() => command("key", { name, aliases: "bad-alias" }), /invalidAliases/);
-  assert.throws(() => command("move", { name: "--help", group: "root" }), /keyId/);
+test("usage is summed by key and its failure is not zero", async (t) => {
+  const { call } = await start(t);
+  assert.deepEqual((await call("usage?period=today")).data.keys.k_existing, { calls: 14, tokens: 1800, cost: 1.5 });
+  assert.equal((await call("usage?period=all")).status, 502);
+  assert.equal((await call("usage?period=x")).status, 400);
+  assert.equal((await call("models")).data.models[0].id, "group/fast");
 });
 
-test("sync publishes only display data, verifies readback, and preserves foreign options", (t) => {
-  const { dir, bin, env, options } = sandbox(t);
-  const mockBin = path.join(dir, "magpie");
-  // Keep mock binaries separate from the XDG profile.
-  env.XDG_CONFIG_HOME = path.join(dir, "config");
-  const config = path.join(env.XDG_CONFIG_HOME, "magpie");
-  fs.mkdirSync(config, { recursive: true });
-  fs.writeFileSync(path.join(config, "caller-keys.json"), JSON.stringify([
-    { id: "k1", name: "Web", secret: "never-display-this-value" },
-    { id: "k2", browser: true, name: "private-browser" },
-  ]));
-  const saved = path.join(dir, "options.json");
-  fs.writeFileSync(mockBin, `#!/usr/bin/env node
-const fs = require("node:fs");
-if (process.argv.slice(2,5).join(" ") !== "plugin options magpie-keyhub") process.exit(2);
-if (process.argv[5]) {
-  if (!process.env.REJECT_SAVE) fs.writeFileSync("options.json", process.argv[5]);
-} else console.log(fs.existsSync("options.json") ? fs.readFileSync("options.json", "utf8") : "No options set.");
-`, { mode: 0o700 });
-  execFileSync(bin, ["groups", "create", "Reader", "--owner", "private-owner"], options);
-  execFileSync(bin, ["keys", "move", "k1", "--group", "reader"], options);
-  const treePath = path.join(config, "keyhub/tree.json");
-  const original = fs.readFileSync(treePath);
-  assert.match(execFileSync(bin, ["sync"], options), /Published 1 groups and 1 keys/);
-  const result = fs.readFileSync(saved, "utf8");
-  const { keyhubSnapshot } = JSON.parse(result);
-  assert.equal(keyhubSnapshot.keys[0].groupId, keyhubSnapshot.groups[0].id);
-  assert.equal(keyhubSnapshot.hasUsage, false);
-  assert.equal(keyhubSnapshot.keys[0].usage, null);
-  assert.doesNotMatch(result, /private|never-display|masked|secret|admin/i);
-  execFileSync(bin, ["sync", "--period", "7d"], options);
-  assert.equal(JSON.parse(fs.readFileSync(saved)).keyhubSnapshot.period, "7d");
-  env.REJECT_SAVE = "1";
-  assert.match(spawnSync(bin, ["sync", "--period", "today"], options).stderr, /verify the saved/);
-  delete env.REJECT_SAVE;
-  const old = JSON.stringify({ adminKey: "private-old-option", port: 3517 });
-  fs.writeFileSync(saved, old);
-  const refused = spawnSync(bin, ["sync"], options);
-  assert.equal(refused.status, 1);
-  assert.match(refused.stderr, /would be overwritten/);
-  assert.doesNotMatch(refused.stderr, /private-old-option/);
-  assert.equal(fs.readFileSync(saved, "utf8"), old);
-  assert.deepEqual(fs.readFileSync(treePath), original);
+test("without an admin key the page lists local keys and cannot change them", async (t) => {
+  const { call, fake } = await start(t, { admin: false });
+  const { data, text } = await call("state");
+  assert.equal(data.canManage, false);
+  assert.deepEqual(data.keys.map(({ id }) => id), ["k_existing"]);
+  assert.doesNotMatch(text, /sk-magpie/);
+  assert.match((await call("key-create", { name: "x" })).data.error, /Admin Gateway Key/);
+  assert.equal(fake.requests.length, 0);
+  assert.equal((await call("group-create", { name: "Reader" })).status, 200);
+});
+
+test("a busy port is waited for without failing, then taken over", async (t) => {
+  t.mock.method(console, "error", () => {});
+  const old = http.createServer((_req, res) => res.end("old"));
+  await new Promise((resolve) => old.listen(0, "127.0.0.1", resolve));
+  const { port } = old.address();
+  const service = startService({ port, retryMs: 20 });
+  t.after(service.close);
+  assert.equal(await Promise.race([service.ready.then(() => "up"), new Promise((resolve) => setTimeout(resolve, 80, "waiting"))]), "waiting");
+  old.close();
+  old.closeAllConnections();
+  await service.ready;
+  assert.match((await request(port, "/")).text, /keyhubToken/);
+  assert.equal(console.error.mock.callCount(), 1);
 });

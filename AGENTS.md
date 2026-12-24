@@ -1,14 +1,15 @@
 # magpie-keyhub Agent Guide
 
-KeyHub is a static Magpie page and a separately invoked CLI for native Gateway Keys. Read [the page and CLI contract](docs/page-plugin.md) before changing the runtime or snapshot.
+KeyHub is a Magpie page with a local service, and a CLI, for adding and managing native Gateway Keys. Read [the page and service contract](docs/page-plugin.md) before changing the runtime, the API or the trust boundary.
 
 ## Runtime and data
 
-- Preserve Magpie's page-only classification. Keep `magpie.page.file`, the `magpie-page` keyword and `bin.magpie-keyhub` (`cli/index.mjs` without a leading `./`). Omit `main`, `exports`, host hooks, service declarations and port options.
-- The page runs in a sandbox with scripts allowed and network requests blocked. Use Magpie’s bridge for theme changes, reading plugin options and copying text on a click. Use classic scripts, relative assets and Magpie CSS tokens. Keep the Chinese and English labels aligned.
-- Only the CLI calls the Magpie gateway. Use Node.js 20+ built-ins and no runtime dependencies. Preserve the native clients' inference path. Keep `caller-keys.json` read-only, keep secrets out of the v3 grouping tree, page data and logs, and never print credentials when `--write-env` is used.
-- `lib/tree.mjs` owns group hierarchy, assignments and inherited defaults. `lib/snapshot.mjs` projects display fields and publishes only when explicitly requested. Changes to snapshots must preserve unrelated settings and be verified by reading the saved result.
-- Use isolated profiles and test keys for end-to-end checks. Never run destructive CLI tests against a user's profile.
+- `page/` is the boot page in Magpie's sandbox. It only redirects its frame to the service. `app/` is the interface, which the service writes into one HTML document. Keep it in classic scripts, with Magpie CSS tokens and aligned Chinese and English labels. Build DOM nodes with text, never HTML strings.
+- `index.mjs` is the host entry declared by `main` and `magpie.page.service`. Importing it must do nothing. The service listens on 127.0.0.1 only, and a busy port must never fail or delay Magpie's plugin host. Magpie runs the host on Bun, so run the tests on Bun as well as Node.js.
+- `lib/operations.mjs` holds every operation, shared by the service and the CLI. Use built-ins of Node.js 20+ and no runtime dependencies. `lib/tree.mjs` owns group hierarchy, assignments and inherited defaults.
+- Never proxy inference. Keep `caller-keys.json` read-only. Return a new secret once, and keep secrets and the Admin Gateway Key out of the tree, state, page and logs. Never print credentials when `--write-env` is used.
+- Only ordinary keys may be changed. Do not overwrite limits the form cannot express.
+- Use isolated profiles and test keys for end-to-end checks. Never run destructive tests against a user's profile.
 
 ## Verification
 
@@ -16,11 +17,12 @@ Run before committing, then inspect the tarball contents and npm warnings.
 
 ```sh
 npm test
+bun test ./test/page.test.mjs
 npm run build:pages
 npm publish --dry-run
 ```
 
-The GitHub Pages demo in `docs/demo/` is generated from the actual plugin assets with a synthetic snapshot. Edit the sources in `page/` and `scripts/build-pages.mjs`. For a real browser check, open the plugin in an isolated Magpie Web instance and verify the sidebar, snapshot display, command preview and clipboard.
+The GitHub Pages demo in `docs/demo/` is the actual app with the in-memory backend in `scripts/demo-backend.js`. Edit the sources in `app/` and `scripts/`. For a real browser check, install the packed tarball in an isolated Magpie Web instance and verify adding, editing, rotating and deleting a key, the clipboard, and a plugin reload.
 
 ## Release and deployment
 

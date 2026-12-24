@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KeyHub</title>
+  <link rel="stylesheet" href="app.css">
+</head>
+<body>
+  <main id="main">
+    <header>
+      <div>
+        <h1>KeyHub</h1>
+        <p id="summary" role="status"></p>
+      </div>
+      <div class="actions">
+        <select id="period"></select>
+        <button type="button" id="new-group"></button>
+        <button type="button" id="new-key" class="primary"></button>
+      </div>
+    </header>
+    <div id="notice" class="notice" role="alert" hidden></div>
+    <div class="columns">
+      <section class="tree">
+        <div class="tree-head"><input type="search" id="search" autocomplete="off"></div>
+        <div class="legend" id="legend"></div>
+        <div id="rows"></div>
+        <p id="empty"></p>
+      </section>
+      <section id="panel" class="panel" hidden></section>
+    </div>
+    <datalist id="models"></datalist>
+    <dialog id="confirm"></dialog>
+    <div id="toast" role="status"></div>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>
