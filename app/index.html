@@ -22,10 +22,15 @@
     <div id="notice" class="notice" role="alert" hidden></div>
     <div class="columns">
       <section class="tree">
-        <div class="tree-head"><input type="search" id="search" autocomplete="off"></div>
+        <div class="tree-head">
+          <input type="search" id="search" autocomplete="off">
+          <div id="filters" class="filters" role="group"></div>
+        </div>
+        <div id="batch" class="batch" role="group" hidden></div>
         <div class="legend" id="legend"></div>
         <div id="rows"></div>
         <p id="empty"></p>
+        <div id="orphans" class="orphans" hidden></div>
       </section>
       <section id="panel" class="panel" hidden></section>
     </div>

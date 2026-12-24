@@ -21,5 +21,7 @@ jobs:
           # Node 26.15.1 bundles npm >= 11.5.1 required for OIDC Trusted Publishing.
           # Do NOT set registry-url or NODE_AUTH_TOKEN here; both suppress npm's OIDC handshake.
           node-version: 26.15.1
+      - uses: oven-sh/setup-bun@v2
       - run: npm test
+      - run: bun test ./test/page.test.mjs
       - run: npm publish --provenance --access public

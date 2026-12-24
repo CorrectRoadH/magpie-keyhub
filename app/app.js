@@ -61,7 +61,8 @@
   let state = null, usage = null, usageError = "", panel = null, visible = true;
   let sort = { field: null, direction: 0 };
   let period = "30d", usageTurn = 0, stateTurn = 0;
-  const closed = new Set();
+  let filter = "all", batchBusy = false, batchError = "", choices = { accounts: [], windows: [] };
+  const closed = new Set(), selected = new Set();
 
   async function api(name, body) {
     if (window.keyhubDemo) return window.keyhubDemo(name, body);
@@ -83,6 +84,7 @@
     try { next = await api("state"); } catch (error) { failure = error.message; }
     if (turn !== stateTurn) return;
     if (next) state = next;
+    for (const id of selected) if (!state?.keys.some((key) => key.id === id)) selected.delete(id);
     drawNotice(failure);
     drawTree();
   }
@@ -92,9 +94,13 @@
     try { next = (await api("usage?period=" + period)).keys; } catch (error) { failure = error.message; }
     if (turn !== usageTurn) return;
     // Old numbers under a new period would be wrong, so drop them.
+    // The detail of a key is slow to read, so only reload it when what it can show changed.
+    const shown = () => JSON.stringify([Boolean(usage), Boolean(usage?.[panel?.spec.id]?.calls), usageError]);
+    const had = shown();
     usage = next;
     usageError = failure;
     drawTree();
+    if (had !== shown()) panel?.loadUsage?.();
   }
   const refresh = () => Promise.all([loadState(), loadUsage()]);
 
@@ -114,8 +120,8 @@
   const usd = (n) => n > 0 && n < 0.001 ? "<$0.001" : "$" + n.toLocaleString("en-US", {
     minimumFractionDigits: n > 0 && n < 0.1 ? 3 : 2, maximumFractionDigits: n > 0 && n < 0.1 ? 3 : 2,
   });
+  const keyCount = (n) => n + (n === 1 ? " key" : " keys");
   const compact = (n) => Intl.NumberFormat(zh ? "zh-CN" : "en-US", { notation: "compact", maximumFractionDigits: 1 }).format(n);
-  const unit = (name) => ({ day: L("天", "day"), week: L("周", "week"), month: L("月", "month") })[name];
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   let toastTimer;
   function toast(text) {
@@ -150,6 +156,8 @@
     $("period").setAttribute("aria-label", L("用量周期", "Usage period"));
     $("search").placeholder = L("搜索分组、Key 或模型", "Search groups, keys or models");
     $("search").setAttribute("aria-label", $("search").placeholder);
+    $("filters").setAttribute("aria-label", L("筛选", "Filter"));
+    $("batch").setAttribute("aria-label", L("批量操作", "Batch actions"));
     $("confirm").setAttribute("aria-label", L("请确认", "Confirm"));
   }
 
@@ -188,23 +196,137 @@
     return roots;
   }
 
+  // How much of a limit is used, 1 being all of it.
+  const share = (use) => Math.max(use.costLimit ? use.cost / use.costLimit : 0, use.tokenLimit ? use.tokens / use.tokenLimit : 0,
+    use.usedPct ? use.accountUsed / use.usedPct : 0);
+  const isOver = (key) => key.used.some((use) => use.spent || share(use) >= 1);
+  const isNear = (key) => !isOver(key) && key.used.some((use) => share(use) >= .8);
+  const neverUsed = (key) => key.totalCalls === 0;
+  const isIdle = (key) => neverUsed(key) || Boolean(usage) && !usage[key.id]?.calls;
+
+  const filters = () => [
+    ["all", L("全部", "All"), () => true],
+    ["over", L("已超限", "Over limit"), isOver],
+    ["near", L("快用完", "Near limit"), isNear],
+    ["idle", L("闲置", "Idle"), isIdle],
+    ["never", L("从未使用", "Never used"), neverUsed],
+    ["off", L("已停用", "Off"), (key) => key.off],
+    ["loose", L("未分组", "Ungrouped"), (key) => !key.groupId],
+  ];
+
+  function drawFilters() {
+    $("filters").replaceChildren(...filters().flatMap(([name, text, test]) => {
+      const count = state.keys.filter(test).length;
+      if (!count && name !== "all" && name !== filter) return [];
+      const node = button(text + " " + count, () => {
+        filter = name;
+        drawTree();
+        $("filters").querySelector("[aria-pressed=true]")?.focus();
+      }, "filter " + name);
+      node.setAttribute("aria-pressed", String(filter === name));
+      return [node];
+    }));
+  }
+
   function limitCell(key) {
-    if (!state.canManage) return el("span", { className: "limit" }, "–");
+    if (!state.canManage) return el("span", { className: "limit none" }, "–");
     // The limit closest to running out matters most.
-    const share = (use) => Math.max(use.costLimit ? use.cost / use.costLimit : 0, use.tokenLimit ? use.tokens / use.tokenLimit : 0);
     const use = [...key.used].sort((a, b) => share(b) - share(a))[0];
-    if (!use) return el("span", { className: "limit muted" }, key.customLimits ? L("自定义", "Custom") : L("不限", "No limit"));
-    const byCost = use.costLimit && (!use.tokenLimit || use.cost / use.costLimit >= use.tokens / use.tokenLimit);
-    const text = byCost ? usd(use.cost) + " / " + usd(use.costLimit)
-      : use.tokenLimit ? compact(use.tokens) + " / " + compact(use.tokenLimit) : L("自定义", "Custom");
+    if (!use) return el("span", { className: "limit muted none" }, L("不限", "No limit"));
+    const cost = use.costLimit ? use.cost / use.costLimit : -1, tokens = use.tokenLimit ? use.tokens / use.tokenLimit : -1;
+    const text = share(use) > Math.max(cost, tokens) || Math.max(cost, tokens) < 0 ? Math.round(use.accountUsed) + "% / " + use.usedPct + "%"
+      : cost >= tokens ? usd(use.cost) + " / " + usd(use.costLimit) : compact(use.tokens) + " / " + compact(use.tokenLimit);
     const bar = el("i", { className: "bar" + (use.spent || share(use) >= 1 ? " full" : share(use) >= .8 ? " near" : "") });
-    bar.style.setProperty("--share", Math.min(share(use), 1) * 100 + "%");
-    return el("span", { className: "limit" }, text, bar);
+    bar.style.setProperty("--share", Math.min(use.spent ? 1 : share(use), 1) * 100 + "%");
+    const node = el("span", { className: "limit" }, text, bar);
+    if (use.reset && !use.reset.startsWith("0001")) node.title = L("重置时间：", "Resets ") + new Date(use.reset).toLocaleString(zh ? "zh-CN" : "en-US");
+    return node;
+  }
+
+  // ---- Selection and batch actions ----
+  function drawBatch() {
+    const bar = $("batch");
+    bar.hidden = !selected.size && !batchError;
+    if (bar.hidden) return;
+    const move = groupSelect("", L("未分组", "Ungrouped"));
+    move.prepend(new Option(L("移动到…", "Move to…"), "-"));
+    move.value = "-";
+    move.setAttribute("aria-label", L("移动到分组", "Move to group"));
+    move.onchange = () => move.value !== "-" && batch("keys-move", { groupId: move.value }, (count) => L("已移动 " + count + " 把 Key", "Moved " + keyCount(count)));
+    const names = state.keys.filter(({ id }) => selected.has(id)).map(({ name }) => name);
+    const list = names.slice(0, 8).join(L("、", ", ")) + (names.length > 8 ? L(" 等 " + names.length + " 把", " and " + (names.length - 8) + " more") : "");
+    const controls = [
+      move,
+      button(L("启用", "Turn on"), () => batch("keys-enable", { enabled: true }, (count) => L("已启用 " + count + " 把 Key", "Turned on " + keyCount(count)))),
+      button(L("停用", "Turn off"), async () => {
+        if (await confirmAction(L("停用这 " + names.length + " 把 Key？", "Turn off " + keyCount(names.length) + "?"),
+          list + L("。使用它们的程序会立即无法访问，可随时重新启用。", ". Programs using them lose access until you turn them on again."), L("停用", "Turn off"))) {
+          batch("keys-enable", { enabled: false }, (count) => L("已停用 " + count + " 把 Key", "Turned off " + keyCount(count)));
+        }
+      }),
+      button(L("删除", "Delete"), async () => {
+        if (await confirmAction(L("删除这 " + names.length + " 把 Key？", "Delete " + keyCount(names.length) + "?"),
+          list + L("。使用它们的程序会立即无法访问，且无法恢复。", ". Programs using them lose access at once. This cannot be undone."), L("删除", "Delete"))) {
+          batch("keys-remove", {}, (count) => L("已删除 " + count + " 把 Key", "Deleted " + keyCount(count)));
+        }
+      }, "danger"),
+    ];
+    for (const node of controls) node.disabled = batchBusy || !state.canManage || !selected.size;
+    bar.replaceChildren(el("strong", {}, batchBusy ? L("正在处理…", "Working…") : L("已选 " + selected.size + " 把", selected.size + " selected")), ...controls,
+      button(L("取消选择", "Clear"), () => { selected.clear(); batchError = ""; drawTree(); }, "quiet"),
+      batchError ? el("p", { className: "error", role: "alert" }, batchError) : "");
+  }
+
+  async function batch(action, params, message) {
+    // The open form may show one of these keys.
+    if (batchBusy || !await mayLeave()) return drawBatch();
+    if (panel) closePanel();
+    batchBusy = true;
+    batchError = "";
+    drawBatch();
+    try {
+      const { done, failed } = await api(action, { ids: [...selected], ...params });
+      // Failed keys stay selected, ready for another try.
+      for (const id of done) selected.delete(id);
+      batchError = failed.map(({ name, error }) => name + ": " + error).join("\n");
+      if (done.length) toast(message(done.length));
+    } catch (error) {
+      batchError = error.message;
+    }
+    batchBusy = false;
+    await refresh();
+  }
+
+  function drawOrphans() {
+    const box = $("orphans"), count = state.orphans;
+    box.hidden = !count;
+    if (!count) return;
+    box.replaceChildren(el("p", {}, L("有 " + count + " 条分组记录属于已在 Magpie 中删除的 Key。", count + " group records belong to keys deleted in Magpie.")),
+      button(L("清理", "Clean up"), async (event) => {
+        event.target.disabled = true;
+        try {
+          const { count: cleaned } = await api("assignments-prune", {});
+          toast(L("已清理 " + cleaned + " 条记录", "Removed " + cleaned + " records"));
+        } catch (error) { toast(error.message); }
+        loadState();
+      }));
+  }
+
+  function checkbox(ids, label) {
+    const count = ids.filter((id) => selected.has(id)).length;
+    const box = el("input", { type: "checkbox", className: "check", checked: Boolean(ids.length) && count === ids.length, indeterminate: count > 0 && count < ids.length });
+    box.disabled = !ids.length || batchBusy || !state.canManage;
+    box.setAttribute("aria-label", L("选择 ", "Select ") + label);
+    box.onchange = () => {
+      for (const id of ids) if (box.checked) selected.add(id); else selected.delete(id);
+      drawTree();
+    };
+    return box;
   }
 
   function drawTree() {
     const columns = [["name", L("分组 / Key", "Group / Key")], ["", L("限额", "Limit")], ["calls", L("调用", "Calls")], ["cost", L("费用", "Spend")]];
-    $("legend").replaceChildren(...columns.map(([field, text]) => {
+    const legend = columns.map(([field, text]) => {
       if (!field) return el("span", {}, text);
       const arrow = sort.field === field ? (sort.direction > 0 ? " ↑" : " ↓") : "";
       const node = button(text + arrow, () => {
@@ -215,8 +337,9 @@
       }, "sort");
       node.dataset.sort = field;
       return node;
-    }));
+    });
     if (!state) {
+      $("legend").replaceChildren(el("span"), ...legend);
       $("empty").hidden = false;
       $("empty").textContent = L("正在读取…", "Loading…");
       return;
@@ -232,14 +355,21 @@
         : usageError ? L("用量读取失败：", "Usage unavailable: ") + usageError : L("正在读取用量…", "Loading usage…"),
     ].join(" · ");
 
+    drawFilters();
+    drawBatch();
+    drawOrphans();
     const query = $("search").value.trim().toLowerCase();
+    const narrowed = Boolean(query) || filter !== "all";
+    const passes = filters().find(([name]) => name === filter)[2];
     const matches = (...values) => values.some((value) => value.toLowerCase().includes(query));
     const ordered = (items) => sort.field ? [...items].sort((a, b) =>
       (sort.field === "name" ? a.name.localeCompare(b.name, zh ? "zh-CN" : "en-US") : a[sort.field] - b[sort.field]) * sort.direction) : items;
-    const focused = document.activeElement?.closest?.("[data-row]")?.dataset.row;
+    const active = document.activeElement;
+    const focused = active?.closest?.("[data-row]")?.dataset.row, onCheck = active?.classList.contains("check");
+    const inside = (group) => [...group.children.flatMap(inside), ...group.keys.filter((key) => key.shown).map(({ id }) => id)];
 
     const row = (item, depth, folder) => {
-      const open = Boolean(query) || !closed.has(item.id);
+      const open = narrowed || !closed.has(item.id);
       const node = el("div", { className: "row " + (folder ? "folder" : "key") });
       node.dataset.row = (folder ? "g:" : "k:") + item.id;
       node.style.setProperty("--level", Math.min(depth, 8));
@@ -252,32 +382,40 @@
         }, "disclosure");
         toggle.setAttribute("aria-label", item.name);
         toggle.setAttribute("aria-expanded", String(open));
-        toggle.disabled = Boolean(query) || !(item.children.length || item.keys.length);
+        toggle.disabled = narrowed || !(item.children.length || item.keys.length);
         name.append(toggle);
       }
       const pick = button("", () => item.id && show({ kind: folder ? "group" : "key", id: item.id }), "pick");
       pick.title = item.id ? item.name + " · " + (folder ? item.slug : item.id) : item.name;
       pick.append(el("span", { className: folder ? "folder-icon" : "key-icon" }), el("span", { className: "label" }, item.name));
       if (!folder && item.off) pick.append(el("small", {}, L("已停用", "Off")));
-      else if (!folder && usage && !item.calls) pick.append(el("small", { title: L("所选周期内没有调用", "No calls in this period") }, L("闲置", "Idle")));
+      else if (!folder && neverUsed(item)) pick.append(el("small", {}, L("从未使用", "Never used")));
+      else if (!folder && isIdle(item)) pick.append(el("small", { title: L("所选周期内没有调用", "No calls in this period") }, L("闲置", "Idle")));
       name.append(pick);
-      node.append(name, folder ? el("span") : limitCell(item),
+      node.append(checkbox(folder ? inside(item) : [item.id], item.name), name, folder ? el("span") : limitCell(item),
         el("span", {}, usage ? number(item.calls) : "–"), el("span", {}, usage ? usd(item.cost) : "–"));
       return node;
     };
     const branch = (group, depth, all) => {
       const match = all || matches(group.name, group.slug);
       const children = ordered(group.children).flatMap((child) => branch(child, depth + 1, match));
-      const keys = ordered(group.keys).filter((key) => match || matches(key.name, key.id, ...key.models));
-      if (!match && !children.length && !keys.length) return [];
+      for (const key of group.keys) key.shown = passes(key) && (match || matches(key.name, key.id, ...key.models));
+      const keys = ordered(group.keys).filter((key) => key.shown);
+      if (!children.length && !keys.length && (filter !== "all" || !match)) return [];
       const self = row(group, depth, true);
-      if (!query && closed.has(group.id)) return [self];
+      if (!narrowed && closed.has(group.id)) return [self];
       return [self, ...children, ...keys.map((key) => row(key, depth + 1, false))];
     };
-    $("rows").replaceChildren(...ordered(buildTree()).flatMap((group) => branch(group, 0, false)));
-    if (focused) [...$("rows").children].find((node) => node.dataset.row === focused)?.querySelector(".pick").focus({ preventScroll: true });
+    const roots = buildTree();
+    $("rows").replaceChildren(...ordered(roots).flatMap((group) => branch(group, 0, false)));
+    const all = checkbox(roots.flatMap(inside), L("当前列出的全部 Key", "all listed keys"));
+    all.id = "check-all";
+    const allFocused = active?.id === "check-all";
+    $("legend").replaceChildren(all, ...legend);
+    if (allFocused) all.focus();
+    if (focused) [...$("rows").children].find((node) => node.dataset.row === focused)?.querySelector(onCheck ? ".check" : ".pick").focus({ preventScroll: true });
     $("empty").hidden = $("rows").children.length > 0;
-    $("empty").textContent = query ? L("没有匹配的分组或 Key", "No matching groups or keys")
+    $("empty").textContent = narrowed ? L("没有匹配的分组或 Key", "No matching groups or keys")
       : L("还没有 Key。点右上角「添加 Key」创建第一把。", "No keys yet. Use Add key to create the first one.");
   }
 
@@ -307,9 +445,8 @@
     input.setAttribute("list", "models");
     input.setAttribute("aria-label", L("允许的模型", "Allowed models"));
     const chips = el("div", { className: "chips" });
-    const split = (text) => text.split(/[\s,，]+/).filter(Boolean);
     const add = () => {
-      models = [...new Set([...models, ...split(input.value)])];
+      models = [...new Set([...models, ...splitList(input.value)])];
       input.value = "";
       draw();
     };
@@ -325,34 +462,144 @@
     input.onkeydown = (event) => { if (event.key === "Enter" && input.value) { event.preventDefault(); event.stopPropagation(); add(); touch(); } };
     draw();
     const node = el("div", { className: "field" }, el("span", {}, L("允许的模型", "Allowed models")), chips, input);
-    return { node, value: () => [...new Set([...models, ...split(input.value)])] };
+    return { node, value: () => [...new Set([...models, ...splitList(input.value)])] };
   }
 
-  function policyFields(policy, { inherited, customLimits } = {}) {
+  const limitName = ({ period: name, days, hours, account, accountWindow }) => ({
+    day: L("每天", "Per day"), week: L("每周", "Per week"), month: L("每月", "Per month"), total: L("总量", "In total"),
+    days: L("每 " + (days || "N") + " 天", "Every " + (days || "N") + " days"), hours: L("每 " + (hours || "N") + " 小时", "Every " + (hours || "N") + " hours"),
+    account: account ? account + " " + accountWindow : L("跟随账号窗口", "With an account's window"),
+  })[name];
+  const limitText = (limit) => limitName(limit) + " " + [limit.cost && usd(limit.cost), limit.tokens && compact(limit.tokens) + " tokens",
+    limit.usedPct && limit.usedPct + "%", limit.models?.length && "(" + limit.models.join(", ") + ")"].filter(Boolean).join(" · ");
+  // Same field order as the service, so unchanged limits compare equal.
+  const limitFields = ["period", "days", "hours", "monthly", "cost", "tokens", "cacheReads", "models", "account", "accountWindow", "usedPct"];
+  const plainLimit = (limit) => Object.fromEntries(limitFields.filter((name) => Array.isArray(limit[name]) ? limit[name].length : limit[name]).map((name) => [name, limit[name]]));
+  const splitList = (text) => [...new Set(text.split(/[\s,，]+/).filter(Boolean))];
+
+  function amount(input) {
+    if (!input.validity.valid) { input.focus(); throw new Error(L("请输入有效的数字", "Enter a valid number")); }
+    return Number(input.value || 0);
+  }
+
+  function limitsField(initial) {
+    const rows = [], list = el("div", { className: "limits" });
+    const add = button(L("+ 添加限额", "+ Add limit"), () => { append({ period: "month" }); touch(); rows.at(-1).cost.focus(); }, "quiet");
+    const update = () => {
+      add.hidden = rows.length >= 5;
+      none.hidden = rows.length > 0;
+    };
+    const none = el("p", {}, L("不限额", "No limit"));
+    const append = (limit, from) => {
+      const kind = el("select", {}, ["day", "week", "month", "days", "hours", "total", "account"].map((value) => new Option(limitName({ period: value }), value)));
+      kind.value = limit.period;
+      kind.setAttribute("aria-label", L("限额周期", "Limit period"));
+      const every = el("input", { type: "number", min: 1, step: 1, value: limit.days || limit.hours || "", placeholder: "N" });
+      every.setAttribute("aria-label", L("间隔数量", "Number of days or hours"));
+      const windows = choices.windows.map((item) => ({ value: item.account + "\n" + item.window, text: item.name + " · " + item.window }));
+      const current = limit.account && limit.account + "\n" + limit.accountWindow;
+      if (current && !windows.some(({ value }) => value === current)) windows.push({ value: current, text: limit.account + " · " + limit.accountWindow });
+      const follow = el("select", {}, windows.map(({ value, text }) => new Option(text, value)));
+      if (current) follow.value = current;
+      follow.setAttribute("aria-label", L("账号窗口", "Account window"));
+      const cost = el("input", { type: "number", min: 0, step: "any", value: limit.cost || "", placeholder: L("不限", "None") });
+      const tokens = el("input", { type: "number", min: 0, step: 1, value: limit.tokens || "", placeholder: L("不限", "None") });
+      const stop = el("input", { type: "number", min: 1, max: 100, step: 1, value: limit.usedPct || "", placeholder: L("不限", "None") });
+      const scope = el("input", { value: (limit.models || []).join(", "), placeholder: L("全部模型", "All models"), autocomplete: "off" });
+      const cache = el("input", { type: "checkbox", checked: Boolean(limit.cacheReads) });
+      const stopField = field(L("账号用到 % 时停用", "Stop at account use %"), stop);
+      const more = el("details", { open: Boolean(limit.models?.length || limit.cacheReads) }, el("summary", {}, L("更多条件", "More")),
+        field(L("只计这些模型", "Count only these models"), scope), el("label", { className: "inline" }, cache, L("Token 计入缓存读取", "Count cache reads as tokens")));
+      const remove = button("×", () => { rows.splice(rows.indexOf(entry), 1); node.remove(); update(); touch(); }, "dismiss");
+      remove.setAttribute("aria-label", L("移除限额", "Remove limit"));
+      const node = el("div", { className: "limit-row" }, el("div", { className: "limit-head" }, kind, every, follow, remove),
+        el("div", { className: "grid" }, field(L("费用（美元）", "Budget (USD)"), cost), field("Tokens", tokens)), stopField,
+        limit.monthly ? el("p", {}, L("保留在 Magpie 设置的每月重置时间。", "Keeps the monthly reset set in Magpie.")) : null, more);
+      kind.onchange = () => {
+        every.hidden = !["days", "hours"].includes(kind.value);
+        follow.hidden = stopField.hidden = kind.value !== "account";
+      };
+      kind.onchange();
+      const entry = {
+        cost,
+        read() {
+          const next = { period: kind.value, cost: amount(cost), tokens: amount(tokens), cacheReads: cache.checked, models: splitList(scope.value) };
+          if (!every.hidden) {
+            next[kind.value] = amount(every);
+            if (!next[kind.value]) { every.focus(); throw new Error(L("请填写间隔数量", "Enter the number of days or hours")); }
+          }
+          if (kind.value === "month" && limit.monthly) next.monthly = limit.monthly;
+          if (kind.value === "account") {
+            if (!follow.value) throw new Error(L("没有可跟随的账号窗口", "There is no account window to follow"));
+            [next.account, next.accountWindow] = follow.value.split("\n");
+            next.usedPct = amount(stop);
+          }
+          if (!next.cost && !next.tokens && !next.usedPct) { cost.focus(); throw new Error(L("请填写限额的费用或 Token，或移除这条限额", "Enter an amount for the limit, or remove it")); }
+          return { ...plainLimit(next), ...(from !== undefined && { from }) };
+        },
+      };
+      rows.push(entry);
+      list.append(node);
+      update();
+    };
+    initial.forEach((limit, index) => append(limit, limit.from));
+    update();
+    return { node: el("div", { className: "field" }, el("span", {}, L("限额", "Limits")), none, list, add), value: () => rows.map((entry) => entry.read()) };
+  }
+
+  // An entry names an allowed account, or one kept out with "!" before its last part.
+  const excluded = (id) => id.startsWith("@") ? "!" + id : id.replace(/[^/]*$/, "!$&");
+  const isExcluded = (id) => id.startsWith("!@") || /(^|\/)![^/]*$/.test(id);
+  const included = (id) => id.startsWith("!@") ? id.slice(1) : id.replace(/!([^/]*)$/, "$1");
+
+  function accountsField(initial) {
+    const known = [...choices.accounts];
+    for (const id of initial.map(included)) if (!known.some((item) => item.id === id)) known.push({ id, name: id, provider: "" });
+    if (!known.length) return { node: "", value: () => initial };
+    const selects = known.map(({ id }) => {
+      const select = el("select", {}, new Option(L("默认", "Default"), ""), new Option(L("允许", "Allow"), id), new Option(L("排除", "Keep out"), excluded(id)));
+      select.value = initial.find((entry) => included(entry) === id) || "";
+      return select;
+    });
+    const value = () => {
+      const now = selects.map((select) => select.value).filter(Boolean);
+      return [...initial.filter((id) => now.includes(id)), ...now.filter((id) => !initial.includes(id))];
+    };
+    const title = el("summary");
+    const describe = () => {
+      const now = value(), out = now.filter(isExcluded).length;
+      title.textContent = L("可用账号：", "Accounts: ") + (!now.length ? L("不限", "Any") : [now.length - out && L("仅允许 " + (now.length - out) + " 个", "only " + (now.length - out)), out && L("排除 " + out + " 个", out + " kept out")].filter(Boolean).join(L("，", ", ")));
+    };
+    describe();
+    const node = el("details", { className: "accounts" }, title,
+      el("p", {}, L("设了「允许」后，只能使用这些账号。", "Once any account is allowed, only allowed ones are used.")),
+      known.map(({ name, provider }, index) => el("label", { className: "account" }, el("span", {}, name, provider ? el("small", {}, provider) : null), selects[index])));
+    node.onchange = describe;
+    return { node, value };
+  }
+
+  // A key has up to five limits. A template has one simple budget.
+  function policyFields(policy, { inherited, template } = {}) {
     const models = modelsField(policy.models, inherited?.models.length ? L("继承：", "Inherited: ") + inherited.models.join(", ")
       : L("不限，输入以指定", "Any model. Type to restrict"));
     const text = (aliases) => Object.entries(aliases).map(([name, model]) => name + " = " + model).join("\n");
     const aliases = el("textarea", { rows: 2, value: text(policy.aliases), spellcheck: false,
       placeholder: text(inherited?.aliases || {}) || "fast = group/fast" });
     const count = (value, hint) => el("input", { type: "number", min: 0, step: 1, value: value || "", placeholder: hint ? String(hint) : L("不限", "No limit") });
+    const limits = template ? null : limitsField(policy.limits);
+    const accounts = accountsField(policy.accounts);
     const budget = policy.budget || {}, from = inherited?.budget || {};
     const cost = el("input", { type: "number", min: 0, step: "any", value: budget.cost || "", placeholder: from.cost ? String(from.cost) : L("不限", "No limit") });
     const tokens = count(budget.tokens, from.tokens);
-    const cycle = el("select", {}, ["day", "week", "month"].map((value) => new Option(L("每", "Per ") + unit(value), value)));
+    const cycle = el("select", {}, ["day", "week", "month"].map((value) => new Option(limitName({ period: value }), value)));
     cycle.value = budget.period || from.period || "month";
     const concurrency = count(policy.maxConcurrency, inherited?.maxConcurrency);
     const sessions = count(policy.maxSessions, inherited?.maxSessions);
-    for (const input of [cost, tokens, cycle]) input.disabled = Boolean(customLimits);
     const node = el("div", { className: "policy" },
       models.node,
-      el("div", { className: "grid three" }, field(L("费用上限（美元）", "Budget (USD)"), cost), field(L("Token 上限", "Token limit"), tokens), field(L("周期", "Period"), cycle)),
-      customLimits ? el("p", {}, L("这把 Key 有自定义限额，请在 Magpie 的网关页修改，这里不会覆盖。", "This key has custom limits. Change them on Magpie's Gateway page. They are kept as they are.")) : null,
+      limits ? limits.node : el("div", { className: "grid three" }, field(L("费用上限（美元）", "Budget (USD)"), cost), field(L("Token 上限", "Token limit"), tokens), field(L("周期", "Period"), cycle)),
       el("div", { className: "grid" }, field(L("并发请求", "Concurrent requests"), concurrency), field(L("并发会话", "Concurrent sessions"), sessions)),
-      field(L("模型别名（每行一个）", "Model aliases (one per line)"), aliases));
-    const integer = (input) => {
-      if (!input.validity.valid) { input.focus(); throw new Error(L("请输入有效的数字", "Enter a valid number")); }
-      return Number(input.value || 0);
-    };
+      field(L("模型别名（每行一个）", "Model aliases (one per line)"), aliases), accounts.node);
     return {
       node,
       read() {
@@ -363,20 +610,22 @@
           if (at < 1 || !name || !model) { aliases.focus(); throw new Error(L("别名格式：fast = group/fast", "Write aliases as fast = group/fast")); }
           map[name] = model;
         }
-        const limit = { cost: integer(cost), tokens: integer(tokens), period: cycle.value };
-        return {
-          models: models.value(), aliases: map, budget: limit.cost || limit.tokens ? limit : null,
-          maxConcurrency: integer(concurrency), maxSessions: integer(sessions),
-        };
+        const out = { models: models.value(), aliases: map, accounts: accounts.value(), maxConcurrency: amount(concurrency), maxSessions: amount(sessions) };
+        if (limits) return { ...out, limits: limits.value() };
+        const limit = { cost: amount(cost), tokens: amount(tokens), period: cycle.value };
+        return { ...out, budget: limit.cost || limit.tokens ? limit : null };
       },
     };
   }
   function changed(before, after) {
-    const shape = ({ models, aliases, budget, maxConcurrency, maxSessions }) => ({
-      models, aliases, maxConcurrency, maxSessions, budget: budget && { cost: budget.cost || 0, tokens: budget.tokens || 0, period: budget.period },
-    });
-    const old = shape(before);
-    return Object.fromEntries(Object.entries(shape(after)).filter(([name, value]) => !same(value, old[name])));
+    const shape = {
+      limits: (limits) => limits.map(plainLimit),
+      budget: (budget) => budget && { cost: budget.cost || 0, tokens: budget.tokens || 0, period: budget.period },
+    };
+    return Object.fromEntries(Object.entries(after).filter(([name, value]) => {
+      const plain = shape[name] || ((item) => item);
+      return !same(plain(value), plain(before[name]));
+    }));
   }
 
   // ---- Side panel ----
@@ -446,20 +695,91 @@
     $("panel").replaceChildren(el("div", { className: "panel-head" }, el("div", {}, el("h2", {}, title), subtitle ? el("p", {}, subtitle) : null), dismiss), body);
   }
 
-  const blank = { models: [], aliases: {}, budget: null, maxConcurrency: 0, maxSessions: 0, accounts: 0 };
+  const blank = { models: [], aliases: {}, accounts: [], budget: null, limits: [], maxConcurrency: 0, maxSessions: 0 };
+
+  // ---- Usage of one key ----
+  const day = (time) => zh ? Number(time.slice(5, 7)) + "月" + Number(time.slice(8, 10)) + "日"
+    : new Date(time.slice(0, 10) + "T00:00:00Z").toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+
+  function usageDetail(key) {
+    const box = el("div", { className: "usage" });
+    let turn = 0;
+    const load = async () => {
+      const mine = ++turn;
+      if (neverUsed(key)) return box.replaceChildren(el("p", {}, L("从未使用。", "Never used.")));
+      if (!usage) return box.replaceChildren(el("p", {}, usageError ? L("用量读取失败：", "Usage unavailable: ") + usageError : L("正在读取用量…", "Loading usage…")));
+      if (!usage[key.id]?.calls) return box.replaceChildren(el("p", {}, L("所选周期内没有调用，可切换到「全部时间」查看。", "No calls in this period. Switch to All time to look further back.")));
+      box.replaceChildren(el("p", {}, L("正在统计趋势和模型，历史较多时需要几秒…", "Reading the trend and models. A long history takes a few seconds…")));
+      try {
+        const detail = await api("key-usage?period=" + period + "&id=" + encodeURIComponent(key.id));
+        if (mine === turn) drawUsage(box, detail);
+      } catch (error) {
+        if (mine === turn) box.replaceChildren(el("p", { className: "error" }, L("用量读取失败：", "Usage unavailable: ") + error.message), button(L("重试", "Retry"), load));
+      }
+    };
+    return { box, load };
+  }
+
+  function drawUsage(box, { last, series, models, bucket }) {
+    // Free or unpriced models still show their activity.
+    const priced = series.some(({ cost }) => cost > 0);
+    const value = (item) => priced ? item.cost : item.calls;
+    const name = (item) => bucket === "hour" ? item.time.slice(11, 16) : bucket === "day" ? day(item.time) : item.label;
+    const describe = (item) => name(item) + " · " + usd(item.cost) + " · " + number(item.calls) + L(" 次调用", item.calls === 1 ? " call" : " calls");
+    const top = Math.max(...series.map(value), 0);
+    const title = priced ? L("费用趋势", "Spend over time") : L("调用趋势", "Calls over time");
+    const peak = series.find((item) => value(item) === top);
+    const summary = peak ? L("最高 ", "Peak ") + describe(peak) : "";
+    const readout = el("p", { className: "readout" }, summary);
+    const plot = el("div", { className: "plot", tabIndex: 0, role: "img", "aria-label": title + ". " + summary });
+    const point = (index) => {
+      [...plot.children].forEach((node, at) => node.classList.toggle("on", at === index));
+      readout.textContent = series[index] ? describe(series[index]) : summary;
+    };
+    plot.append(...series.map((item, index) => {
+      const slot = el("span", {}, value(item) > 0 ? el("i") : null);
+      slot.style.setProperty("--height", (top ? value(item) / top * 100 : 0) + "%");
+      slot.onpointerenter = () => point(index);
+      return slot;
+    }));
+    let at = -1;
+    plot.onpointerleave = () => point(-1);
+    plot.onblur = () => { at = -1; point(-1); };
+    plot.onkeydown = (event) => {
+      const step = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      at = at < 0 ? series.indexOf(peak) : Math.min(Math.max(at + step, 0), series.length - 1);
+      point(at);
+    };
+    const shown = models.slice(0, 5), rest = models.slice(5);
+    if (rest.length) shown.push({ model: L("其他 " + rest.length + " 个模型", rest.length + " other models"),
+      ...rest.reduce((sum, item) => ({ calls: sum.calls + item.calls, cost: sum.cost + item.cost }), { calls: 0, cost: 0 }) });
+    const cells = (tag, ...values) => el("tr", {}, values.map((text) => el(tag, {}, text)));
+    box.replaceChildren(
+      last ? el("p", {}, L("最近调用：", "Last call: ") + new Date(last).toLocaleString(zh ? "zh-CN" : "en-US", { dateStyle: "medium", timeStyle: "short" })) : "",
+      series.length ? el("figure", {}, el("figcaption", {}, title), readout, plot, el("div", { className: "ends" }, el("span", {}, name(series[0])), el("span", {}, name(series.at(-1))))) : "",
+      models.length ? el("table", {}, el("thead", {}, cells("th", L("模型", "Model"), L("调用", "Calls"), L("费用", "Spend"))),
+        el("tbody", {}, shown.map((item) => cells("td", item.model, number(item.calls), usd(item.cost))))) : "",
+      series.length ? el("details", {}, el("summary", {}, L("查看趋势数据", "Trend as a table")),
+        el("table", {}, el("thead", {}, cells("th", L("时间", "Time"), L("调用", "Calls"), L("费用", "Spend"))),
+          el("tbody", {}, series.filter(({ calls }) => calls).map((item) => cells("td", name(item), number(item.calls), usd(item.cost)))))) : "");
+  }
 
   function drawKey(key, spec) {
     const name = el("input", { value: key?.name || "", maxLength: 120, autocomplete: "off", placeholder: "reader-worker" });
     const group = groupSelect(key?.groupId ?? spec.groupId ?? "", L("未分组", "Ungrouped"));
-    const template = () => state.groups.find(({ id }) => id === group.value)?.effective || blank;
-    let base = key || template();
-    let policy = policyFields(base, key);
+    const template = () => {
+      const policy = state.groups.find(({ id }) => id === group.value)?.effective || blank;
+      return { ...policy, limits: policy.budget ? [plainLimit(policy.budget)] : [] };
+    };
+    let base = key ? { ...key, limits: key.limits.map((limit, from) => ({ ...limit, from })) } : template();
+    let policy = policyFields(base);
     const note = el("p");
     const describe = () => {
       if (key) return;
-      note.textContent = !group.value ? "" : same(changed(blank, base), {}) && !base.accounts ? L("这个分组没有模板。", "This group has no template.")
-        : L("已填入分组模板，可以为这把 Key 单独修改。", "Filled from the group template. Change it for this key if needed.")
-          + (base.accounts ? L("还会套用模板中的账号限制。", " Its account restriction applies too.") : "");
+      note.textContent = !group.value ? "" : same(base, template()) && !Object.keys(changed(blank, { ...base, budget: null })).length ? L("这个分组没有模板。", "This group has no template.")
+        : L("已填入分组模板，可以为这把 Key 单独修改。", "Filled from the group template. Change it for this key if needed.");
     };
     group.onchange = () => {
       if (key) return;
@@ -493,19 +813,22 @@
       }
       if (text !== key.name) changes.name = text;
       if (group.value !== key.groupId) changes.groupId = group.value;
+      if (changes.limits) changes.baseLimits = key.limits;
       if (Object.keys(changes).length) await api("key-update", { id: key.id, ...changes });
       await loadState();
       openPanel(spec);
       toast(L("已保存", "Saved"));
     });
     const fields = [field(L("名称", "Name"), name), field(L("分组", "Group"), group), note, policy.node,
-      key?.accounts ? el("p", {}, L("只能使用 " + key.accounts + " 个指定账号，可在 Magpie 网关页修改。", "Held to " + key.accounts + " accounts. Change that on Magpie's Gateway page.")) : null,
       panel.error, el("div", { className: "actions end" }, button(L("取消", "Cancel"), close), button(key ? L("保存", "Save") : L("添加 Key", "Add key"), submit, "primary"))];
     if (!key) {
       fillPanel(L("添加 Key", "Add key"), "", submit, fields);
       return name.focus();
     }
-    fillPanel(key.name, key.id, submit, fields, el("div", { className: "manage" },
+    const detail = usageDetail(key);
+    panel.loadUsage = detail.load;
+    detail.load();
+    fillPanel(key.name, key.id, submit, detail.box, fields, el("div", { className: "manage" },
       button(key.off ? L("启用", "Turn on") : L("停用", "Turn off"), async () => {
         if (await mayLeave()) run(async () => {
           await api("key-enable", { id: key.id, enabled: key.off });
@@ -554,11 +877,11 @@
     const parent = groupSelect(group?.parentGroupId ?? spec.parentGroupId ?? "", L("无（顶层）", "None (top level)"), group?.id);
     const above = () => state.groups.find(({ id }) => id === parent.value)?.effective;
     const base = group?.defaults || blank;
-    let policy = policyFields(base, { inherited: above() });
+    let policy = policyFields(base, { inherited: above(), template: true });
     parent.onchange = () => {
       let draft;
       try { draft = policy.read(); } catch { return; }
-      const next = policyFields(draft, { inherited: above() });
+      const next = policyFields(draft, { inherited: above(), template: true });
       policy.node.replaceWith(next.node);
       policy = next;
     };
@@ -577,7 +900,7 @@
     const fields = [field(L("名称", "Name"), name), group ? null : field(L("标识（选填，供命令行使用）", "Slug (optional, for the CLI)"), slug),
       field(L("上级分组", "Parent group"), parent),
       el("div", {}, el("h3", {}, L("新 Key 模板", "Template for new keys")),
-        el("p", {}, L("在此分组添加 Key 时自动填入，不会改动已有的 Key。", "Filled in when a key is added here. Existing keys do not change."))),
+        el("p", {}, L("在此分组添加 Key 时自动填入。已有的 Key 不会自动改变。", "Filled in when a key is added here. Existing keys do not change by themselves."))),
       policy.node, panel.error,
       el("div", { className: "actions end" }, button(L("取消", "Cancel"), close), button(group ? L("保存", "Save") : L("新建分组", "Create group"), submit, "primary"))];
     if (!group) {
@@ -600,15 +923,19 @@
       });
     };
     const off = button(L("停用全部 Key", "Turn off all keys"), async () => {
-      if (await confirmAction(L("停用「" + group.name + "」中的 " + keys.length + " 把 Key？", "Turn off " + keys.length + " keys in " + group.name + "?"),
+      if (await confirmAction(L("停用「" + group.name + "」中的 " + keys.length + " 把 Key？", "Turn off " + keyCount(keys.length) + " in " + group.name + "?"),
         L("包括子分组。使用这些 Key 的程序会立即无法访问，可随时重新启用。", "Subgroups are included. Programs using these keys lose access until you turn them on again."), L("停用", "Turn off"))) enable(false);
     });
     off.disabled = !state.canManage || !keys.some((key) => !key.off);
     const on = button(L("启用全部 Key", "Turn on all keys"), () => enable(true));
     on.disabled = !state.canManage || !keys.some((key) => key.off);
-    fillPanel(group.name, group.slug + " · " + L(keys.length + " 把 Key", keys.length + " keys"), submit,
+    const apply = button(L("应用模板到已有 Key…", "Apply template to existing keys…"), async () => {
+      if (await mayLeave()) previewTemplate(group);
+    });
+    apply.disabled = !state.canManage || !keys.length;
+    fillPanel(group.name, group.slug + " · " + L(keys.length + " 把 Key", keyCount(keys.length)), submit,
       el("div", { className: "actions" }, add, button(L("新建子分组", "New subgroup"), () => show({ kind: "group", parentGroupId: group.id }))),
-      fields, el("div", { className: "manage" }, off, on, button(L("删除分组", "Delete group"), async () => {
+      fields, el("div", { className: "manage" }, apply, off, on, button(L("删除分组", "Delete group"), async () => {
         if (!await confirmAction(L("删除分组「" + group.name + "」？", "Delete group " + group.name + "?"),
           L("其中的 Key 和子分组会移到上一级，Key 仍然有效。", "Its keys and subgroups move up one level. The keys keep working."), L("删除", "Delete"))) return;
         run(async () => {
@@ -619,6 +946,48 @@
       }, "danger")));
   }
 
+  // Shows every change first. The service writes only what is shown here.
+  function previewTemplate(group) {
+    openPanel({ kind: "group", id: group.id });
+    run(async () => {
+      const { total, keys } = await api("template-preview", { id: group.id });
+      panel = { spec: { kind: "group", id: group.id }, dirty: false, busy: true, error: el("p", { className: "error", role: "alert" }) };
+      const fields = {
+        models: [L("模型", "Models"), (list) => list.join(", ") || L("不限", "Any")],
+        accounts: [L("账号", "Accounts"), (list) => list.join(", ") || L("不限", "Any")],
+        aliases: [L("别名", "Aliases"), (map) => Object.entries(map).map(([name, model]) => name + " = " + model).join(", ") || L("无", "None")],
+        limits: [L("限额", "Limits"), (list) => list.map(limitText).join("; ") || L("不限", "No limit")],
+        maxConcurrency: [L("并发请求", "Concurrent requests"), (value) => value || L("不限", "No limit")],
+        maxSessions: [L("并发会话", "Concurrent sessions"), (value) => value || L("不限", "No limit")],
+      };
+      const boxes = keys.map(({ id }) => el("input", { type: "checkbox", checked: true, value: id }));
+      const back = () => openPanel({ kind: "group", id: group.id });
+      const submit = button("", () => run(async () => {
+        const picked = keys.filter((_, index) => boxes[index].checked);
+        const { done, failed } = await api("template-apply", { id: group.id, keys: picked });
+        await loadState();
+        if (failed.length) throw new Error([done.length && L("已应用 " + done.length + " 把", done.length + " applied"), ...failed.map(({ name, error }) => name + ": " + error)].filter(Boolean).join("\n"));
+        back();
+        toast(L("已应用到 " + done.length + " 把 Key", "Applied to " + keyCount(done.length)));
+      }), "primary");
+      const count = () => {
+        const picked = boxes.filter((box) => box.checked).length;
+        submit.textContent = L("应用到 " + picked + " 把 Key", "Apply to " + picked + (picked === 1 ? " key" : " keys"));
+        submit.disabled = !picked;
+      };
+      count();
+      fillPanel(L("应用模板", "Apply template"), group.name, null,
+        el("p", {}, keys.length ? L("共 " + total + " 把 Key，其中 " + keys.length + " 把会改变。模板中留空的项不变，子分组按各自的模板。",
+          keys.length + " of " + total + " keys would change. Settings the template leaves empty stay, and subgroups follow their own template.")
+          : L("这里的 " + total + " 把 Key 都已符合模板。", "All " + total + " keys already match the template.")),
+        keys.map(({ name, before, after }, index) => el("label", { className: "change" }, boxes[index], el("div", {}, el("strong", {}, name),
+          Object.keys(after).map((field) => el("p", {}, fields[field][0] + L("：", ": "), el("del", {}, String(fields[field][1](before[field]))), " → ", el("ins", {}, String(fields[field][1](after[field])))))))),
+        panel.error, el("div", { className: "actions end" }, button(L("返回", "Back"), back), keys.length ? submit : null));
+      panel.busy = false;
+      $("panel").querySelector(".form").oninput = count;
+    });
+  }
+
   // ---- Start ----
   $("new-key").onclick = () => {
     const { kind, id } = panel?.spec || {};
@@ -626,7 +995,7 @@
   };
   $("new-group").onclick = () => show({ kind: "group" });
   $("search").oninput = drawTree;
-  $("period").onchange = () => { period = $("period").value; usage = null; usageError = ""; drawTree(); loadUsage(); };
+  $("period").onchange = () => { period = $("period").value; usage = null; usageError = ""; drawTree(); panel?.loadUsage?.(); loadUsage(); };
   addEventListener("keydown", (event) => {
     if (event.key === "Escape" && panel && !$("confirm").open && !event.isComposing) { event.preventDefault(); close(); }
   });
@@ -634,7 +1003,8 @@
   drawNotice("");
   drawTree();
   refresh();
-  api("models").then(({ models }) => {
+  api("models").then(({ models, accounts, windows }) => {
+    choices = { accounts, windows };
     const providers = [...new Set(models.filter((model) => !model.group).map(({ id }) => id.split("/")[0] + "/*"))];
     $("models").replaceChildren(...models.filter((model) => model.group).map(({ id, name }) => new Option(name, id)),
       ...providers.map((id) => new Option(id, id)), ...models.filter((model) => !model.group).map(({ id, name }) => new Option(name, id)));

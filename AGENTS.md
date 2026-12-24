@@ -8,16 +8,19 @@ KeyHub is a Magpie page with a local service, and a CLI, for adding and managing
 - `index.mjs` is the host entry declared by `main` and `magpie.page.service`. Importing it must do nothing. The service listens on 127.0.0.1 only, and a busy port must never fail or delay Magpie's plugin host. Magpie runs the host on Bun, so run the tests on Bun as well as Node.js.
 - `lib/operations.mjs` holds every operation, shared by the service and the CLI. Use built-ins of Node.js 20+ and no runtime dependencies. `lib/tree.mjs` owns group hierarchy, assignments and inherited defaults.
 - Never proxy inference. Keep `caller-keys.json` read-only. Return a new secret once, and keep secrets and the Admin Gateway Key out of the tree, state, page and logs. Never print credentials when `--write-env` is used.
-- Only ordinary keys may be changed. Do not overwrite limits the form cannot express.
+- Only ordinary keys may be changed. Edit limits by position against the list that was shown, and write a template to existing keys only as previewed.
 - Use isolated profiles and test keys for end-to-end checks. Never run destructive tests against a user's profile.
 
 ## Verification
+
+`npm run test:browser` drives the page in Google Chrome, framed and proxied like Magpie Web. It needs `npm install`. The published package has no dependencies.
 
 Run before committing, then inspect the tarball contents and npm warnings.
 
 ```sh
 npm test
 bun test ./test/page.test.mjs
+npm run test:browser
 npm run build:pages
 npm publish --dry-run
 ```

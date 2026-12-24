@@ -17,7 +17,12 @@ CLI ------------------ lib/operations.mjs --------------|- Magpie admin API (key
 - Magpie owns keys, secrets, limits and usage. KeyHub reads `caller-keys.json` to
   find an Admin Gateway Key and never writes it.
 - `keyhub/tree.json` (v3) owns groups, assignments and templates. A template
-  applies when a key is created. Editing it leaves existing keys unchanged.
+  applies when a key is created. Editing it leaves existing keys unchanged until
+  it is applied to them. The service and the CLI take turns through
+  `tree.json.lock`, held for one change. A lock older than ten seconds is from a
+  process that died and is taken over.
+- An assignment can outlive its key when the key is deleted in Magpie. The page
+  counts these and removes them on request, never by itself.
 - `lib/operations.mjs` holds every operation. The CLI and the service call the
   same functions. Only ordinary keys can be changed: admin, read-only, browser,
   memory and library keys are neither listed nor accepted.
@@ -51,20 +56,35 @@ are `{ "error": "..." }`.
 
 | Request | Result |
 | --- | --- |
-| `GET api/state` | groups with own and effective templates, keys with settings and limit use, `canManage`, `publicUrl` |
+| `GET api/state` | groups with own and effective templates, keys with settings and limit use, `orphans`, `canManage`, `publicUrl` |
 | `GET api/usage?period=today\|7d\|30d\|all` | calls, tokens and cost by key ID |
-| `GET api/models` | model IDs a key can be held to |
-| `POST api/<action>` | `key-create`, `key-update`, `key-enable`, `key-rotate`, `key-remove`, `group-create`, `group-update`, `group-enable`, `group-remove` |
+| `GET api/key-usage?id=&period=` | trend, models and last call of one key. Magpie scans its log for this, which can take seconds, so the page asks only for an open key and the service keeps the answer for a minute |
+| `GET api/models` | models, accounts and account windows a key can be held to |
+| `POST api/<action>` | `key-create`, `key-update`, `key-enable`, `key-rotate`, `key-remove`, `group-create`, `group-update`, `group-enable`, `group-remove`, `assignments-prune` |
+| `POST api/keys-move`, `keys-enable`, `keys-remove` | takes `ids`, answers `{ done, failed }`. One failure does not stop the rest |
+| `POST api/template-preview`, `template-apply` | what a group's template would change on its keys, then the write |
 
 Updates carry only changed fields. An empty list, `null` budget or `0` clears a
-setting. A key with a limit the form cannot express (several limits, a custom
-cycle, or one scoped to models or an account) shows it read-only, and the service
-refuses to overwrite it.
+setting.
+
+A key has up to five limits. `key-update` sends the full `limits` list, where
+`from` is the position a limit had, plus `baseLimits`, the list that was shown. If
+the key's limits differ from it by then, the service answers 409. Limits are
+written by position, so an unchanged one keeps what it has counted. A monthly
+reset set in Magpie is kept, but not editable here.
+
+`template-apply` takes the previewed changes back and skips a key whose changes are
+no longer the same. Settings the template leaves empty stay as they are, aliases are
+merged, and the budget replaces plain daily, weekly or monthly limits and keeps the
+others. Keys in a subgroup follow that subgroup's effective template.
 
 Without an Admin Gateway Key the page lists local keys, lets groups be edited and
 explains how to enable management.
 
 ## History
+
+0.6 adds batches, applying templates, several limits per key, accounts and usage by
+key. The tree format is unchanged.
 
 0.4 was a static page showing a snapshot published by `sync`, with a command
 builder. The data went stale and nothing could be changed from the page. 0.5

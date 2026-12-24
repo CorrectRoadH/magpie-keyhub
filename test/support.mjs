@@ -42,6 +42,14 @@ export async function fakeMagpie(t) {
     }
     if (pathname === "/v1/magpie/usage") {
       if (searchParams.get("period") === "all") return send({ error: "not available" }, 503);
+      if (searchParams.get("callerKey")) {
+        return send({
+          bucket: "day",
+          series: [{ label: "Dec 1", time: "2026-12-01T00:00:00Z", calls: 2, cost: 0.5, input: 10 }, { label: "Dec 2", time: "2026-12-02T00:00:00Z", calls: 12, cost: 1, output: 20 }],
+          models: [{ model: "openai/small", calls: 10, cost: 0.1 }, { model: "openai/large", calls: 4, cost: 1.4 }],
+          agents: [{ last: "2026-12-01T09:00:00Z" }, { last: "2026-12-02T09:00:00Z" }],
+        });
+      }
       return send({ callerKeys: [
         { callerKeyId: "k_existing", calls: 12, cost: 1.25, input: 1000, output: 200, cache_read: 500 },
         { callerKeyId: "k_existing", calls: 2, cost: 0.25, cacheWrite: 100 },
@@ -50,7 +58,11 @@ export async function fakeMagpie(t) {
     }
     const base = "/v1/magpie/admin/gateway-keys";
     if (req.method === "GET" && pathname === base) return send({ keys });
-    if (req.method === "GET" && pathname === base + "/models") return send({ models: [{ id: "group/fast", name: "Fast", group: true }] });
+    if (req.method === "GET" && pathname === base + "/models") return send({
+      models: [{ id: "group/fast", name: "Fast", group: true }],
+      accounts: [{ id: "openai/team", name: "Team account", providerName: "OpenAI", key: "sk-magpie-never-shown" }],
+    });
+    if (req.method === "GET" && pathname === base + "/account-windows") return send({ windows: [{ account: "openai/team", window: "5h", user: "Team account" }] });
     if (req.method !== "POST" || !pathname.startsWith(base + "/")) return send({}, 404);
     const action = pathname.slice(base.length + 1);
     if (action === "add-key") {
@@ -68,7 +80,14 @@ export async function fakeMagpie(t) {
         break;
       case "aliases-key": key.aliases = body.aliases; break;
       case "accounts-key": key.accounts = body.accounts; break;
-      case "limit-key": key.limit = body.limit; break;
+      case "limit-key": {
+        const limits = [key.limit, ...(key.moreLimits || [])].filter(Boolean);
+        if (body.index === undefined) limits.splice(0, limits.length, ...(body.limit ? [body.limit] : []));
+        else if (body.index > limits.length || body.index > 4) return send({ error: "no such limit" }, 400);
+        else limits.splice(body.index, 1, ...(body.limit ? [body.limit] : []));
+        [key.limit, ...key.moreLimits] = limits;
+        break;
+      }
       case "rename-key": key.name = body.name; break;
       case "concurrency-key": key.maxConcurrency = body.maxConcurrency; break;
       case "sessions-key": key.maxSessions = body.maxSessions; break;

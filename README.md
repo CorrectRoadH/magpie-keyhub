@@ -13,8 +13,9 @@ magpie plugin add magpie-keyhub
 Open **KeyHub** in Magpie Desktop or Magpie Web.
 
 - **Add key** creates a native Gateway Key, filled in from its group's template. Copy the secret or the `.env` lines before leaving. They are shown once.
-- Select a key to rename it, move it, change its models, budget, concurrency, sessions or aliases, turn it off, rotate it or delete it.
-- Select a group to edit its template, add keys or subgroups, or turn all of its keys off. Deleting a group keeps its keys.
+- Select a key to rename it, move it, see its spending trend, models and last call, change its models, limits, accounts, concurrency, sessions or aliases, turn it off, rotate it or delete it.
+- Tick several keys to move, turn on or off, or delete them together. Filters show keys over or near a limit, idle or never used.
+- Select a group to edit its template, add keys or subgroups, or turn all of its keys off. **Apply template to existing keys** shows each change before writing it. Deleting a group keeps its keys.
 
 KeyHub needs a key with admin access. If Magpie has none, the page shows the two commands to create it.
 
@@ -37,7 +38,7 @@ npx magpie-keyhub groups off reader-prod
 npx magpie-keyhub groups on reader-prod
 ```
 
-Use group IDs or slugs. A child inherits its parent's defaults unless it supplies its own value. Alias maps merge down the tree. Templates can specify models, aliases, accounts, cost and token budgets, concurrency and sessions. Editing a template affects future creations. If Magpie rejects a setting, the CLI attempts to pause the new key and reports its ID and status. Removing a group moves its children and assignments up one level and preserves the native keys.
+Use group IDs or slugs. A child inherits its parent's defaults unless it supplies its own value. Alias maps merge down the tree. Templates can specify models, aliases, accounts, cost and token budgets, concurrency and sessions. Editing a template affects future creations, and existing keys only when you apply it on the page. If Magpie rejects a setting, the CLI attempts to pause the new key and reports its ID and status. Removing a group moves its children and assignments up one level and preserves the native keys.
 
 With `--write-env`, creation writes `OPENAI_BASE_URL` and `OPENAI_API_KEY`, and rotation replaces the key. Without that flag, creation and rotation print the new secret once. Keep terminal output private.
 
@@ -55,7 +56,9 @@ Keys can now be changed on the page, and usage is live. The `sync` and `snapshot
 ## Development
 
 ```sh
+npm install
 npm test
+npm run test:browser   # needs Google Chrome
 npm run build:pages
 npm publish --dry-run
 ```
