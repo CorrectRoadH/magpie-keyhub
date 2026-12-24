@@ -1,6 +1,6 @@
 {
   "name": "magpie-keyhub",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Add and manage native Magpie Gateway Keys from a page: project groups, templates, limits and live usage, with a matching CLI.",
   "type": "module",
   "main": "index.mjs",
